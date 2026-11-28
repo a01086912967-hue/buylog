@@ -36,6 +36,7 @@ const weekly = require('./weekly');
 const tickettool = require('./tickettool');
 const purchaseEdit = require('./purchaseEdit');
 const reviewReminder = require('./reviewReminder');
+const dmSend = require('./dmSend');
 const { renderProfileCard, renderStatsCard, renderRankCard, renderHistoryCard, renderSellerCard, ymd } = require('./infoCards');
 const { SERVER_ROLES, resolveGrade } = require('./roles');
 
@@ -363,7 +364,7 @@ async function completePurchase({ guild, channel, buyer, kind, item, count, pric
 
     await channel.send({ content: `${buyer}`, embeds: [replyEmbed], components: [row] });
 
-    // 1시간 안에 후기 채널에 후기를 안 쓰면 "후기 미작성" 역할 + DM 안내
+    // 20분 안에 후기 채널에 후기를 안 쓰면 "후기 미작성" 역할 + DM 안내
     try {
         reviewReminder.schedule({ guildId: guild.id, buyerId: buyer.id, purchaseId, summary: buildSummary(kind, item, count) });
     } catch (e) {
@@ -479,6 +480,12 @@ client.once('ready', async () => {
         .addStringOption(option => option.setName('구매아이디').setDescription('구매로그 아래에 적힌 구매 ID').setRequired(false))
         .addUserOption(option => option.setName('유저').setDescription('이 유저의 최근 구매 목록에서 고르기').setRequired(false));
 
+    const dmCommand = new SlashCommandBuilder()
+        .setName('dm보내기')
+        .setDescription('봇이 유저에게 DM 을 보냅니다. (메시지는 직접 입력)')
+        .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+        .addUserOption(option => option.setName('유저').setDescription('DM 을 받을 유저').setRequired(true));
+
     const panelCommand = new SlashCommandBuilder()
         .setName('패널')
         .setDescription('안내 패널을 생성합니다.')
@@ -510,6 +517,7 @@ client.once('ready', async () => {
 
     await client.application.commands.create(logCommand);
     await client.application.commands.create(editLogCommand);
+    await client.application.commands.create(dmCommand);
     await client.application.commands.create(infoSetCommand);
     await client.application.commands.create(backupCommand);
     await client.application.commands.create(panelCommand);
@@ -523,6 +531,7 @@ client.once('ready', async () => {
     weekly.start(client);
     // 티켓툴 티켓이 열리면 구매로그 설정 패널 자동 생성 (판매자 역할 / 관리자만 사용)
     reviewReminder.init(client); // 후기 미작성 알림 (역할 + DM)
+    dmSend.init({ isAdmin: (member) => !!member && isAdmin(member) }); // /dm보내기
 
     // 구매로그 수정 (/구매로그수정, 티켓 패널 [구매로그 수정] 버튼)
     purchaseEdit.init({
@@ -545,6 +554,9 @@ client.on('interactionCreate', async interaction => {
 
     // 티켓 (패널 버튼·선택기 / 양식 / 닫기 / 다시 열기 / 삭제) - 대시보드에서 설정한 대로 동작
     if (await tickets.handleInteraction(interaction)) return;
+
+    // /dm보내기 메시지 입력창
+    if (await dmSend.handleInteraction(interaction).catch((e) => { console.error('[DM 보내기] 오류:', e); return true; })) return;
 
     // 구매로그 수정 화면 (구매자/판매자 변경, 상품·수량·금액 수정, 삭제)
     if (await purchaseEdit.handleInteraction(interaction).catch((e) => { console.error('[구매로그 수정] 오류:', e); return true; })) return;
@@ -906,6 +918,14 @@ client.on('interactionCreate', async interaction => {
         return interaction.editReply({
             content: result,
             allowedMentions: { parse: [] }
+        });
+    }
+
+    // /dm보내기
+    if (interaction.commandName === 'dm보내기') {
+        return dmSend.handleCommand(interaction).catch((e) => {
+            console.error('[DM 보내기] 오류:', e);
+            return interaction.reply({ content: '오류가 났어요. 잠시 후 다시 시도해 주세요.', ephemeral: true }).catch(() => {});
         });
     }
 
