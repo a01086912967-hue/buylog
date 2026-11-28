@@ -35,6 +35,7 @@ const web = require('./web');
 const weekly = require('./weekly');
 const tickettool = require('./tickettool');
 const purchaseEdit = require('./purchaseEdit');
+const reviewReminder = require('./reviewReminder');
 const { renderProfileCard, renderStatsCard, renderRankCard, renderHistoryCard, renderSellerCard, ymd } = require('./infoCards');
 const { SERVER_ROLES, resolveGrade } = require('./roles');
 
@@ -362,6 +363,13 @@ async function completePurchase({ guild, channel, buyer, kind, item, count, pric
 
     await channel.send({ content: `${buyer}`, embeds: [replyEmbed], components: [row] });
 
+    // 1시간 안에 후기 채널에 후기를 안 쓰면 "후기 미작성" 역할 + DM 안내
+    try {
+        reviewReminder.schedule({ guildId: guild.id, buyerId: buyer.id, purchaseId, summary: buildSummary(kind, item, count) });
+    } catch (e) {
+        console.error('[후기 알림] 예약 실패:', e.message);
+    }
+
     return { ok: true, purchaseId, warns };
 }
 
@@ -514,6 +522,8 @@ client.once('ready', async () => {
     web.start(client);
     weekly.start(client);
     // 티켓툴 티켓이 열리면 구매로그 설정 패널 자동 생성 (판매자 역할 / 관리자만 사용)
+    reviewReminder.init(client); // 후기 미작성 알림 (역할 + DM)
+
     // 구매로그 수정 (/구매로그수정, 티켓 패널 [구매로그 수정] 버튼)
     purchaseEdit.init({
         canUse: (member) => isAdmin(member) || !!(member && member.roles.cache.has(CALCULATOR_ROLE_ID)),
