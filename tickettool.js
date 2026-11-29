@@ -136,8 +136,17 @@ const num = (v) => parseFloat(String(v).replace(/,/g, ''));
 const fmt = (n) => Math.round(n).toLocaleString('ko-KR');
 
 // ---------- 판매자 / 구매자 찾기 ----------
+// 서버 멤버 전체 불러오기는 30분에 한 번만 (티켓마다 하면 디스코드가 막아서 봇이 멈춰요)
+const memberFetchAt = new Map();
 async function sellerMembers(guild) {
-    try { await guild.members.fetch(); } catch (e) {}
+    if (Date.now() - (memberFetchAt.get(guild.id) || 0) > 30 * 60 * 1000) {
+        memberFetchAt.set(guild.id, Date.now());
+        // 최대 5초만 기다리고, 늦어지면 지금 있는 목록으로 진행
+        await Promise.race([
+            guild.members.fetch().catch((e) => console.log('[티켓] 멤버 불러오기 실패:', e.message)),
+            new Promise((r) => setTimeout(r, 5000))
+        ]);
+    }
     const roleId = deps.sellerRoleId;
     return guild.members.cache.filter((m) => !m.user.bot && roleId && m.roles.cache.has(roleId));
 }
@@ -711,6 +720,47 @@ async function setupTicket(channel) {
     }
 }
 
+// ---------- 이미 열려 있던 티켓에 패널 보내기 (/티켓패널복구) ----------
+// 봇이 꺼져 있거나 고장 났을 때 열린 티켓 중, 아직 패널이 없는 티켓에만 패널 + 질문을 보내요.
+// 건너뛰는 티켓: 이미 패널이 있음 / 이미 /지급완료 처리됨 / 닫힌·문의 티켓
+const hasPanelMessage = (msgs, botId) => msgs.some((m) => m.author.id === botId &&
+    JSON.stringify((m.components || []).map((c) => (typeof c.toJSON === 'function' ? c.toJSON() : c))).includes('ttlog_'));
+const hasDoneMessage = (msgs, botId) => msgs.some((m) => m.author.id === botId &&
+    m.embeds.some((e) => String(e.description || '').includes('정상적으로 지급')));
+
+async function recoverPanels(guild) {
+    const result = { sent: [], hasPanel: 0, done: 0, failed: 0 };
+    const botId = guild.client.user.id;
+    const stored = new Set(Object.values(allPanels()).map((p) => p.channelId));
+    const candidates = [...guild.channels.cache.values()].filter((ch) =>
+        ch.type === ChannelType.GuildText && !shouldSkip(ch) &&
+        (TICKET_NAME_RE.test(ch.name) || (ch.parent && detectKind(ch.parent.name))));
+
+    for (const ch of candidates) {
+        if (stored.has(ch.id) || handled.has(ch.id)) { result.hasPanel++; continue; }
+        const msgs = [...(await ch.messages.fetch({ limit: 50 }).catch(() => new Map())).values()];
+        // 이름에 ticket 이 없는 채널은 티켓툴이 연 티켓일 때만 (카테고리 안의 안내 채널 등 제외)
+        if (!TICKET_NAME_RE.test(ch.name) && !msgs.some((m) => TICKET_TOOL_BOT_IDS.includes(m.author.id))) continue;
+        if (hasPanelMessage(msgs, botId)) { result.hasPanel++; continue; }
+        if (hasDoneMessage(msgs, botId)) { result.done++; continue; }
+
+        handled.add(ch.id);
+        try {
+            const d = await gatherFromChannel(ch);
+            const msg = await sendPanel(ch, d);
+            if (d.buyerId) await startQuestions(ch, msg.id, d);
+            result.sent.push(ch.id);
+        } catch (e) {
+            handled.delete(ch.id);
+            result.failed++;
+            console.error(`[티켓] 패널 복구 실패 (${ch.name}):`, e.message);
+        }
+        await new Promise((r) => setTimeout(r, 1500)); // 디스코드 요청 제한 피하기
+    }
+    console.log(`[티켓] 패널 복구: 보냄 ${result.sent.length} / 이미 있음 ${result.hasPanel} / 지급완료됨 ${result.done} / 실패 ${result.failed}`);
+    return result;
+}
+
 // ---------- 지급완료 ----------
 async function finishPurchase(interaction, channel, panelId, d) {
     busy.add(panelId);
@@ -947,4 +997,4 @@ function init(client, d) {
     client.on('channelDelete', (ch) => handled.delete(ch.id));
 }
 
-module.exports = { init, handleInteraction, isTicketToolChannel };
+module.exports = { init, handleInteraction, isTicketToolChannel, recoverPanels };
