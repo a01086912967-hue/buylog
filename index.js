@@ -580,24 +580,32 @@ client.on('interactionCreate', async interaction => {
     if (interaction.isButton()) {
 
         // $랭킹 [이전][다음]: 명령어를 친 사람 또는 관리자만
-        // [내 순위]: 누른 사람만 보이게 내 순위 이미지
+        // [내 순위]: 랭킹 메시지의 이미지를 누른 사람의 순위로 바꿔요 (누구나 누를 수 있어요)
         if (interaction.customId.startsWith('rankme:')) {
-            const mode = interaction.customId.split(':')[1] === 'week' ? 'week' : 'all';
-            await interaction.deferReply({ flags: FLAG_EPHEMERAL }).catch(() => {});
+            const [, modeStr, uid = interaction.user.id] = interaction.customId.split(':');
+            const mode = modeStr === 'week' ? 'week' : 'all';
+            await interaction.deferUpdate().catch(() => {});
             try {
                 const file = await buildMyRankFile(interaction.guild, mode, interaction.user.id);
-                await interaction.editReply({ files: [file] });
+                await interaction.editReply({
+                    flags: FLAG_V2,
+                    components: [myRankCard(file.name, mode, uid)],
+                    files: [file],
+                    attachments: [],
+                    allowedMentions: { parse: [] }
+                });
             } catch (e) {
                 console.error('내 순위 이미지 실패:', e);
-                await interaction.editReply({ content: '내 순위를 불러오는 중 오류가 났어요.' }).catch(() => {});
+                await interaction.followUp({ content: '내 순위를 불러오는 중 오류가 났어요.', flags: FLAG_EPHEMERAL }).catch(() => {});
             }
             return;
         }
 
         if (interaction.customId.startsWith('rank:')) {
-            const [, pageStr, uid, modeStr] = interaction.customId.split(':');
+            const [, pageStr, uid, modeStr, anyone] = interaction.customId.split(':');
             const mode = modeStr === 'week' ? 'week' : 'all';
-            if (interaction.user.id !== uid && !isAdmin(interaction.member)) {
+            // [◀ 전체 랭킹] (내 순위 화면에서 돌아가기)는 누구나 / [이전][다음]은 명령어를 친 사람 또는 관리자만
+            if (anyone !== 'any' && interaction.user.id !== uid && !isAdmin(interaction.member)) {
                 return interaction.reply({ content: '명령어를 사용한 사람 또는 관리자만 누를 수 있어요.', flags: FLAG_EPHEMERAL }).catch(() => {});
             }
             await interaction.deferUpdate().catch(() => {});
@@ -1260,18 +1268,28 @@ function rankCard(page, pages, uid, fileName, mode = 'all') {
                 components: [
                     { type: 2, style: 2, label: '◀ 이전', custom_id: `rank:${page - 1}:${uid}:${mode}`, disabled: page <= 0 },
                     { type: 2, style: 1, label: '다음 ▶', custom_id: `rank:${page + 1}:${uid}:${mode}`, disabled: page >= pages - 1 },
-                    { type: 2, style: 2, label: '내 순위', custom_id: `rankme:${mode}` }
+                    { type: 2, style: 2, label: '내 순위', custom_id: `rankme:${mode}:${uid}` }
                 ]
             }
         ]
     };
 }
 
-// 내 순위 / 검색 결과 카드 (사진만)
-const myRankCard = (fileName) => ({
+// 내 순위 / 검색 결과 카드: 사진 + [전체 랭킹][내 순위] (누구나 누를 수 있어요)
+const myRankCard = (fileName, mode = 'all', uid = '0') => ({
     type: 17,
     accent_color: 0x7cc4ff,
-    components: [{ type: 12, items: [{ media: { url: `attachment://${fileName}` } }] }]
+    components: [
+        { type: 12, items: [{ media: { url: `attachment://${fileName}` } }] },
+        { type: 14, divider: true, spacing: 2 },
+        {
+            type: 1,
+            components: [
+                { type: 2, style: 2, label: '◀ 전체 랭킹', custom_id: `rank:0:${uid}:${mode}:any` },
+                { type: 2, style: 1, label: '내 순위', custom_id: `rankme:${mode}:${uid}` }
+            ]
+        }
+    ]
 });
 
 // 웹 대시보드 주소 (PUBLIC_URL > Railway 도메인 > 기본 주소)
@@ -1343,7 +1361,7 @@ client.on('messageCreate', async message => {
                     if (who) {
                         const file = await buildMyRankFile(message.guild, mode, who.id, who.id === message.author.id);
                         payload.files = [file];
-                        payload.components = [myRankCard(file.name)];
+                        payload.components = [myRankCard(file.name, mode, message.author.id)];
                     } else {
                         const r = await buildRankFile(message.guild, 0, mode);
                         payload.files = [r.file];
