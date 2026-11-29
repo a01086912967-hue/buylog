@@ -415,7 +415,7 @@ async function renderRankCard(o) {
     drawSky(ctx, W, H, 56, 20, 44, 'wide');
 
     ctx.font = '66px NSKB';
-    gradText(ctx, '구매 랭킹', 60, 128, NAVY, SKY_C2);
+    gradText(ctx, o.title || '구매 랭킹', 60, 128, NAVY, SKY_C2);
     ctx.font = '24px NSK';
     ctx.fillStyle = MUTED;
     const gn = clean(o.guildName, '').toUpperCase();
@@ -427,7 +427,7 @@ async function renderRankCard(o) {
         ctx.fillStyle = LABEL;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('아직 구매 기록이 없어요', W / 2, top + (rowH + 20) / 2);
+        ctx.fillText(o.emptyText || '아직 구매 기록이 없어요', W / 2, top + (rowH + 20) / 2);
         ctx.textAlign = 'left';
         ctx.textBaseline = 'alphabetic';
         note(ctx, W, H);
@@ -445,6 +445,12 @@ async function renderRankCard(o) {
         if (medal) {
             rr(ctx, x, y, w, rowH, 26);
             setStroke(ctx, hexA(medal.c2, 0.75), 2.5);
+            ctx.stroke();
+        }
+        // 내 순위 강조 (진한 하늘색 테두리)
+        if (e.highlight) {
+            rr(ctx, x - 2, y - 2, w + 4, rowH + 4, 28);
+            setStroke(ctx, '#3d9bf5', 4.5);
             ctx.stroke();
         }
 
@@ -490,7 +496,9 @@ async function renderRankCard(o) {
         ctx.fillText(nf.text, x + 164, rcy + 1);
         const nw = ctx.measureText(nf.text).width;
         const po = e.grade.tier || e.grade.serverRole;
-        if (po) pill(ctx, po.name, x + 164 + nw + 14, rcy, po, 19);
+        let px = x + 164 + nw + 14;
+        if (po) px += pill(ctx, po.name, px, rcy, po, 19) + 10;
+        if (e.highlight) pill(ctx, '나', px, rcy, { c1: '#7cc4ff', c2: '#3d9bf5', text: '#ffffff' }, 19);
 
         // 로벅스 / 금액
         ctx.textBaseline = 'middle';
