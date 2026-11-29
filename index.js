@@ -53,6 +53,13 @@ const client = new Client({
     ]
 });
 
+// 처리 못 한 오류가 생겨도 봇이 꺼지지 않게 기록만 남기기
+process.on('unhandledRejection', (e) => console.error('[오류] 처리 안 된 오류:', e));
+process.on('uncaughtException', (e) => console.error('[오류] 예상 못한 오류:', e));
+client.on('error', (e) => console.error('[디스코드] 오류:', e.message));
+client.on('shardError', (e) => console.error('[디스코드] 연결 오류:', e.message));
+client.rest.on('rateLimited', (info) => console.log(`[디스코드] 요청 제한: ${info.route} (${info.timeToReset}ms 대기)`));
+
 // 기본 설정
 const LOG_CHANNEL_ID = '1457384858065047663';
 // 구매로그 임베드 하단에 표시할 가게 이름 (비워두면 서버 이름을 대문자로 사용)
@@ -480,6 +487,11 @@ client.once('ready', async () => {
         .addStringOption(option => option.setName('구매아이디').setDescription('구매로그 아래에 적힌 구매 ID').setRequired(false))
         .addUserOption(option => option.setName('유저').setDescription('이 유저의 최근 구매 목록에서 고르기').setRequired(false));
 
+    const recoverCommand = new SlashCommandBuilder()
+        .setName('티켓패널복구')
+        .setDescription('이미 열려 있는데 구매로그 패널이 없는 티켓에 패널을 보냅니다.')
+        .setDefaultMemberPermissions(PermissionFlagsBits.Administrator);
+
     const dmCommand = new SlashCommandBuilder()
         .setName('dm보내기')
         .setDescription('봇이 유저에게 DM 을 보냅니다. (메시지는 직접 입력)')
@@ -518,6 +530,7 @@ client.once('ready', async () => {
     await client.application.commands.create(logCommand);
     await client.application.commands.create(editLogCommand);
     await client.application.commands.create(dmCommand);
+    await client.application.commands.create(recoverCommand);
     await client.application.commands.create(infoSetCommand);
     await client.application.commands.create(backupCommand);
     await client.application.commands.create(panelCommand);
@@ -772,7 +785,7 @@ client.on('interactionCreate', async interaction => {
             content:
                 `저장 위치: \`${store.FILE}\`\n` +
                 (store.persistent ? '' : '⚠️ Railway Volume이 연결되지 않아 재배포하면 데이터가 사라져요. (Volume 연결 필요)'),
-            files: [new AttachmentBuilder(store.FILE, { name: 'data.json' })]
+            files: [new AttachmentBuilder((store.flush(), store.FILE), { name: 'data.json' })]
         });
     }
 
@@ -919,6 +932,22 @@ client.on('interactionCreate', async interaction => {
             content: result,
             allowedMentions: { parse: [] }
         });
+    }
+
+    // /티켓패널복구
+    if (interaction.commandName === '티켓패널복구') {
+        if (!isAdmin(interaction.member)) return interaction.reply({ content: '관리자만 사용할 수 있어요.', ephemeral: true });
+        await interaction.deferReply({ ephemeral: true });
+        try {
+            const r = await tickettool.recoverPanels(interaction.guild);
+            const list = r.sent.length ? r.sent.map((id) => `<#${id}>`).join(' ') : '없음';
+            const text = `**티켓 패널 복구 완료**\n패널 보냄 ${r.sent.length}개: ${list}\n` +
+                `-# 건너뜀: 이미 패널 있음 ${r.hasPanel}개 · 이미 지급완료 ${r.done}개${r.failed ? ` · 실패 ${r.failed}개` : ''}`;
+            return interaction.editReply({ content: text.length > 1900 ? `${text.slice(0, 1880)}…` : text });
+        } catch (e) {
+            console.error('[티켓] 패널 복구 오류:', e);
+            return interaction.editReply({ content: '복구 중 오류가 났어요. 잠시 후 다시 시도해 주세요.' });
+        }
     }
 
     // /dm보내기
