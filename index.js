@@ -1188,7 +1188,8 @@ function weekRangeText() {
 
 async function rankEntries(guild, list, offset, highlightId) {
     return Promise.all(list.map(async (u, i) => {
-        const member = await guild.members.fetch(u.id).catch(() => null);
+        // 캐시에 있으면 디스코드에 다시 묻지 않기 (요청 제한 방지)
+        const member = guild.members.cache.get(u.id) || await guild.members.fetch(u.id).catch(() => null);
         const user = member ? member.user : await client.users.fetch(u.id).catch(() => null);
         return {
             rank: offset + i + 1,
