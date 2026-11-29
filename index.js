@@ -580,17 +580,32 @@ client.on('interactionCreate', async interaction => {
     if (interaction.isButton()) {
 
         // $랭킹 [이전][다음]: 명령어를 친 사람 또는 관리자만
+        // [내 순위]: 누른 사람만 보이게 내 순위 이미지
+        if (interaction.customId.startsWith('rankme:')) {
+            const mode = interaction.customId.split(':')[1] === 'week' ? 'week' : 'all';
+            await interaction.deferReply({ flags: FLAG_EPHEMERAL }).catch(() => {});
+            try {
+                const file = await buildMyRankFile(interaction.guild, mode, interaction.user.id);
+                await interaction.editReply({ files: [file] });
+            } catch (e) {
+                console.error('내 순위 이미지 실패:', e);
+                await interaction.editReply({ content: '내 순위를 불러오는 중 오류가 났어요.' }).catch(() => {});
+            }
+            return;
+        }
+
         if (interaction.customId.startsWith('rank:')) {
-            const [, pageStr, uid] = interaction.customId.split(':');
+            const [, pageStr, uid, modeStr] = interaction.customId.split(':');
+            const mode = modeStr === 'week' ? 'week' : 'all';
             if (interaction.user.id !== uid && !isAdmin(interaction.member)) {
                 return interaction.reply({ content: '명령어를 사용한 사람 또는 관리자만 누를 수 있어요.', flags: FLAG_EPHEMERAL }).catch(() => {});
             }
             await interaction.deferUpdate().catch(() => {});
             try {
-                const r = await buildRankFile(interaction.guild, parseInt(pageStr, 10) || 0);
+                const r = await buildRankFile(interaction.guild, parseInt(pageStr, 10) || 0, mode);
                 await interaction.editReply({
                     flags: FLAG_V2,
-                    components: [rankCard(r.page, r.pages, uid, r.file.name)],
+                    components: [rankCard(r.page, r.pages, uid, r.file.name, mode)],
                     files: [r.file],
                     attachments: [],
                     allowedMentions: { parse: [] }
@@ -1150,14 +1165,29 @@ async function buildStatsFile(guild) {
 }
 
 // 랭킹: 페이지당 10명 (page는 0부터)
+// mode: 'all' = 전체 랭킹 ($랭킹) / 'week' = 이번 주 랭킹 ($주간랭킹, 한국 시간 월요일 00:00부터)
 const RANK_PAGE = 10;
-async function buildRankFile(guild, page = 0) {
-    const all = store.ranking();
-    const pages = Math.max(1, Math.ceil(all.length / RANK_PAGE));
-    page = Math.min(Math.max(0, page), pages - 1);
-    const offset = page * RANK_PAGE;
-    const list = all.slice(offset, offset + RANK_PAGE);
-    const entries = await Promise.all(list.map(async (u, i) => {
+const MODE_TITLE = { all: '구매 랭킹', week: '주간 랭킹' };
+
+function rankList(guild, mode) {
+    if (mode === 'week') {
+        const now = Date.now();
+        return store.weeklyTop(guild.id, weekly.weekStart(now), now + 1);
+    }
+    return store.ranking();
+}
+
+function weekRangeText() {
+    const from = weekly.weekStart(Date.now());
+    const md = (ts) => {
+        const d = new Date(ts + 9 * 60 * 60 * 1000);
+        return `${String(d.getUTCMonth() + 1).padStart(2, '0')}.${String(d.getUTCDate()).padStart(2, '0')}`;
+    };
+    return `${md(from)} ~ ${md(from + 6 * 24 * 60 * 60 * 1000)}`;
+}
+
+async function rankEntries(guild, list, offset, highlightId) {
+    return Promise.all(list.map(async (u, i) => {
         const member = await guild.members.fetch(u.id).catch(() => null);
         const user = member ? member.user : await client.users.fetch(u.id).catch(() => null);
         return {
@@ -1166,17 +1196,58 @@ async function buildRankFile(guild, page = 0) {
             avatarBuf: await avatarBufOf(member || user),
             grade: resolveGrade(member),
             spent: u.spent,
-            robux: u.robux
+            robux: u.robux,
+            highlight: u.id === highlightId
         };
     }));
+}
+
+async function buildRankFile(guild, page = 0, mode = 'all') {
+    const all = rankList(guild, mode);
+    const pages = Math.max(1, Math.ceil(all.length / RANK_PAGE));
+    page = Math.min(Math.max(0, page), pages - 1);
+    const offset = page * RANK_PAGE;
+    const list = all.slice(offset, offset + RANK_PAGE);
+    const entries = await rankEntries(guild, list, offset, null);
     const gn = String(shopNameOf(guild) || '').toUpperCase();
-    const sub = `${gn ? gn + '  ·  ' : ''}구매 금액 기준  ·  ${page + 1} / ${pages} 페이지${list.length ? ` (${offset + 1}~${offset + list.length}위)` : ''}`;
-    const buf = await renderRankCard({ guildName: shopNameOf(guild), entries, sub });
+    const head = mode === 'week' ? `이번 주 (${weekRangeText()})` : (gn || '');
+    const sub = `${head ? head + '  ·  ' : ''}구매 금액 기준  ·  ${page + 1} / ${pages} 페이지${list.length ? ` (${offset + 1}~${offset + list.length}위)` : ''}`;
+    const buf = await renderRankCard({
+        guildName: shopNameOf(guild), entries, sub, title: MODE_TITLE[mode],
+        emptyText: mode === 'week' ? '이번 주 구매 기록이 아직 없어요' : '아직 구매 기록이 없어요'
+    });
     return { file: new AttachmentBuilder(buf, { name: 'rank.png' }), page, pages };
 }
 
-// 랭킹 카드: 사진 + 구분선 + [이전][다음] 버튼
-function rankCard(page, pages, uid, fileName) {
+// 내 순위 (또는 검색한 유저 순위): 그 사람 앞뒤 2명씩 + 강조
+async function buildMyRankFile(guild, mode, userId, self = true) {
+    const all = rankList(guild, mode);
+    const idx = all.findIndex((u) => u.id === userId);
+    const target = await client.users.fetch(userId).catch(() => null);
+    const tname = target ? target.username : '알 수 없음';
+    const period = mode === 'week' ? `이번 주 (${weekRangeText()})  ·  ` : '';
+    let entries = [];
+    let sub;
+    if (idx === -1) {
+        sub = `${period}${tname} 님은 아직 순위가 없어요`;
+    } else {
+        const start = Math.max(0, Math.min(idx - 2, all.length - 5));
+        const list = all.slice(start, start + 5);
+        entries = await rankEntries(guild, list, start, userId);
+        const me = all[idx];
+        const gap = idx > 0 ? `  ·  ${idx}위와 ${(all[idx - 1].spent - me.spent).toLocaleString('ko-KR')}원 차이` : '';
+        sub = `${period}${tname} 님 ${idx + 1}위 / ${all.length}명${gap}`;
+    }
+    const buf = await renderRankCard({
+        guildName: shopNameOf(guild), entries, sub,
+        title: `${MODE_TITLE[mode]} · ${self ? '내 순위' : '순위 검색'}`,
+        emptyText: mode === 'week' ? '이번 주 구매 기록이 없어요' : '구매 기록이 없어요'
+    });
+    return new AttachmentBuilder(buf, { name: 'myrank.png' });
+}
+
+// 랭킹 카드: 사진 + 구분선 + [이전][다음][내 순위] 버튼
+function rankCard(page, pages, uid, fileName, mode = 'all') {
     return {
         type: 17,
         accent_color: 0x7cc4ff,
@@ -1186,13 +1257,21 @@ function rankCard(page, pages, uid, fileName) {
             {
                 type: 1,
                 components: [
-                    { type: 2, style: 2, label: '◀ 이전', custom_id: `rank:${page - 1}:${uid}`, disabled: page <= 0 },
-                    { type: 2, style: 1, label: '다음 ▶', custom_id: `rank:${page + 1}:${uid}`, disabled: page >= pages - 1 }
+                    { type: 2, style: 2, label: '◀ 이전', custom_id: `rank:${page - 1}:${uid}:${mode}`, disabled: page <= 0 },
+                    { type: 2, style: 1, label: '다음 ▶', custom_id: `rank:${page + 1}:${uid}:${mode}`, disabled: page >= pages - 1 },
+                    { type: 2, style: 2, label: '내 순위', custom_id: `rankme:${mode}` }
                 ]
             }
         ]
     };
 }
+
+// 내 순위 / 검색 결과 카드 (사진만)
+const myRankCard = (fileName) => ({
+    type: 17,
+    accent_color: 0x7cc4ff,
+    components: [{ type: 12, items: [{ media: { url: `attachment://${fileName}` } }] }]
+});
 
 // 웹 대시보드 주소 (PUBLIC_URL > Railway 도메인 > 기본 주소)
 function siteBase() {
@@ -1233,7 +1312,8 @@ client.on('messageCreate', async message => {
 
         case '$정보':
         case '$통계':
-        case '$랭킹': {
+        case '$랭킹':
+        case '$주간랭킹': {
             if (!message.guild) return;
             // $통계는 관리자만 사용할 수 있어요
             if (command === '$통계' && !isAdmin(message.member)) {
@@ -1254,9 +1334,20 @@ client.on('messageCreate', async message => {
                     payload.files = [file];
                     payload.components = [statsCard(message.guild, file.name)];
                 } else {
-                    const r = await buildRankFile(message.guild, 0);
-                    payload.files = [r.file];
-                    payload.components = [rankCard(r.page, r.pages, message.author.id, r.file.name)];
+                    const mode = command === '$주간랭킹' ? 'week' : 'all';
+                    // 순위 검색: $랭킹 나 / $랭킹 @유저 / $랭킹 (유저ID)  (주간랭킹도 똑같이)
+                    const who = message.mentions.users.first()
+                        || (args[1] && /^\d{15,25}$/.test(args[1]) ? { id: args[1] } : null)
+                        || (args[1] && /^(나|내순위|내|me)$/i.test(args[1]) ? message.author : null);
+                    if (who) {
+                        const file = await buildMyRankFile(message.guild, mode, who.id, who.id === message.author.id);
+                        payload.files = [file];
+                        payload.components = [myRankCard(file.name)];
+                    } else {
+                        const r = await buildRankFile(message.guild, 0, mode);
+                        payload.files = [r.file];
+                        payload.components = [rankCard(r.page, r.pages, message.author.id, r.file.name, mode)];
+                    }
                 }
                 return message.reply(payload);
             } catch (e) {
