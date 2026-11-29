@@ -95,7 +95,10 @@ function load() {
     }
 }
 
-function save() {
+// 저장은 1초 동안 모았다가 한 번에 써요.
+// (티켓이 한꺼번에 많이 열리면 저장이 초당 수십 번 일어나서, 매번 파일 전체를 쓰면 봇이 멈춰요)
+let saveTimer = null;
+function writeNow() {
     try {
         const tmp = `${FILE}.tmp`;
         fs.writeFileSync(tmp, JSON.stringify(db));
@@ -104,6 +107,24 @@ function save() {
         console.error('[데이터] 저장 실패:', e.message);
     }
 }
+function save() {
+    if (saveTimer) return;
+    saveTimer = setTimeout(() => {
+        saveTimer = null;
+        writeNow();
+    }, 1000);
+}
+// 아직 안 쓴 저장이 있으면 바로 쓰기 (데이터 파일 받기 / 봇 종료 직전)
+function flush() {
+    if (!saveTimer) return;
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    writeNow();
+}
+// Railway 재배포/종료 때 남은 저장 쓰고 끝내기
+process.once('SIGTERM', () => { flush(); process.exit(0); });
+process.once('SIGINT', () => { flush(); process.exit(0); });
+process.on('exit', flush);
 
 // "10,000원" / "1만" / "700 로벅스" -> 숫자
 function parseNumber(s) {
@@ -706,6 +727,7 @@ module.exports = {
     getMeta,
     setMeta,
     purchaseCode,
+    flush,
     findPurchaseByCode,
     editPurchase,
     deletePurchase,
