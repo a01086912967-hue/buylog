@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SODDU BOT 관리자</title>
+<link rel="icon" href="/logo.png">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css">
+<link rel="stylesheet" href="/static/common.css">
+</head>
+<body>
+<div class="wrap">
+  <nav class="side">
+    <div class="brand"><img src="/logo.png" alt=""><div><b>SODDU BOT</b><small>관리자 패널</small></div></div>
+    <button class="navbtn on" data-tab="pay" onclick="go('pay')">입금 확인 <span id="navPending" class="pill wait hide" style="margin-left:auto"></span></button>
+    <button class="navbtn" data-tab="users" onclick="go('users')">회원 · 기간 관리</button>
+    <a class="btn navbtn" href="/" style="text-decoration:none">내 화면으로</a>
+  </nav>
+  <main>
+    <div style="padding:4px"><div class="muted" id="devState"></div><h1 id="title">입금 확인</h1></div>
+    <div id="stats" class="grid"></div>
+
+    <section id="tab-pay" style="display:flex;flex-direction:column;gap:16px">
+      <div class="card">
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px">
+          <h2 style="margin:0">입금 신청</h2>
+          <div style="display:flex;background:#F3F8FE;border-radius:14px;padding:4px;gap:4px" id="filters"></div>
+        </div>
+        <div class="muted" style="margin-bottom:12px">통장 앱에서 <b>입금자명과 금액</b>이 맞는지 보고 승인해 주세요. 승인하면 그 회원 플랜에 기간이 바로 추가돼요.</div>
+        <div id="payList" style="display:flex;flex-direction:column;gap:10px"></div>
+      </div>
+    </section>
+
+    <section id="tab-users" class="hide" style="display:flex;flex-direction:column;gap:16px">
+      <div class="card">
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px">
+          <h2 style="margin:0">회원</h2><input id="search" placeholder="아이디 검색" style="max-width:220px">
+        </div>
+        <div id="userList" style="display:flex;flex-direction:column;gap:10px"></div>
+      </div>
+    </section>
+  </main>
+</div>
+<script src="/static/common.js"></script>
+<script>
+let FILTER = 'pending', PLANS = {}, USERS = [];
+const PST = { pending:['wait','확인 대기'], approved:['ok','승인'], rejected:['bad','거절'], canceled:['off','취소'] };
+
+function go(t){
+  document.querySelectorAll('.navbtn[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab===t));
+  ['pay','users'].forEach(x => document.getElementById('tab-'+x).classList.toggle('hide', x!==t));
+  document.getElementById('title').textContent = t==='pay' ? '입금 확인' : '회원 · 기간 관리';
+  t==='pay' ? loadPays() : loadUsers();
+}
+
+async function loadStats(){
+  const s = await api('/api/admin/stats');
+  document.getElementById('devState').innerHTML = s.device ? '<span class="dot" style="background:#22A66C"></span> 봇 기기 연결됨' : '<span class="dot" style="background:#E0577A"></span> 봇 기기 연결 안 됨';
+  const np = document.getElementById('navPending'); np.textContent = s.pending; np.classList.toggle('hide', !s.pending);
+  document.getElementById('stats').innerHTML = [['확인 대기', s.pending+'건'], ['플랜 쓰는 회원', s.active+'명 / '+s.users+'명'], ['최근 30일 매출', won(s.revenue30)], ['등록된 방', s.rooms+'개']]
+    .map((x,i) => `<div class="stat" style="animation-delay:${i*.05}s"><span class="muted">${x[0]}</span><b>${x[1]}</b></div>`).join('');
+}
+
+function drawFilters(){
+  document.getElementById('filters').innerHTML = [['pending','확인 대기'],['approved','승인'],['rejected','거절'],['all','전체']]
+    .map(([id,l]) => `<button class="navbtn ${FILTER===id?'on':''}" style="padding:8px 12px;font-size:13px;width:auto" onclick="FILTER='${id}';drawFilters();loadPays()">${l}</button>`).join('');
+}
+
+async function loadPays(){
+  const me = await api('/api/me'); PLANS = me.plans;
+  const list = await api('/api/admin/payments?status=' + FILTER);
+  const box = document.getElementById('payList');
+  if (!list.length){ box.innerHTML = `<div class="muted" style="text-align:center;padding:22px">${FILTER==='pending' ? '확인할 입금이 없어요. 쉬어도 돼요' : '내역이 없어요'}</div>`; return; }
+  box.innerHTML = list.map((p,i) => { const s = PST[p.status] || ['off',p.status];
+    return `<div class="row" id="pay-${p.id}" style="animation-delay:${i*.04}s">
+      <div style="flex:1 1 240px;min-width:0">
+        <div style="font-weight:800;font-size:16px">${esc(p.depositor)} <span class="muted" style="font-weight:500">· ${won(p.amount)}</span></div>
+        <div class="muted">#${p.id} · ${esc(p.username)} · ${esc(PLANS[p.plan]?.name || p.plan)} · ${date(p.created)}${p.reason ? ' · ' + esc(p.reason) : ''}</div>
+      </div>
+      <span class="pill ${s[0]}">${s[1]}</span>
+      ${p.status==='pending' ? `<button class="ghost" onclick="askReject(this,${p.id})">거절</button><button class="primary" onclick="approve(this,${p.id})">승인</button>` : ''}
+    </div>`; }).join('');
+}
+function approve(btn, id){
+  act(btn, () => api(`/api/admin/payments/${id}/approve`, { method:'POST' }), '승인을 완료했어요', { keepDone:1200 })
+    .then(() => slideOut(id)).catch(()=>{});
+}
+function askReject(btn, id){
+  const row = document.getElementById('pay-'+id);
+  if (row.querySelector('.rejectBox')) return;
+  const d = document.createElement('div'); d.className = 'rejectBox fadein'; d.style.cssText = 'flex:1 1 100%;display:flex;gap:8px;flex-wrap:wrap';
+  d.innerHTML = `<input placeholder="거절 이유 (회원에게 보여요)" value="입금이 확인되지 않았어요" style="flex:1 1 220px"><button class="danger" style="background:#FDECEF">거절하기</button>`;
+  row.appendChild(d);
+  d.querySelector('button').onclick = (e) => act(e.currentTarget, () => api(`/api/admin/payments/${id}/reject`, { method:'POST', body:{ reason:d.querySelector('input').value } }), '거절했어요', { keepDone:1000 })
+    .then(() => slideOut(id)).catch(()=>{});
+}
+async function slideOut(id){
+  const row = document.getElementById('pay-'+id);
+  if (row){ row.style.transition = 'opacity .45s, transform .45s'; row.style.opacity = '0'; row.style.transform = 'translateX(30px)'; await wait(450); }
+  loadPays(); loadStats();
+}
+
+async function loadUsers(){
+  const me = await api('/api/me'); PLANS = me.plans;
+  USERS = await api('/api/admin/users'); drawUsers();
+}
+function drawUsers(){
+  const q = document.getElementById('search').value.trim().toLowerCase();
+  const list = USERS.filter(u => !q || u.username.toLowerCase().includes(q));
+  const opts = Object.entries(PLANS).map(([id,p]) => `<option value="${id}">${p.name}</option>`).join('');
+  document.getElementById('userList').innerHTML = list.map((u,i) => `<div class="row" style="animation-delay:${Math.min(i,10)*.03}s">
+    <div style="flex:1 1 200px;min-width:0"><div style="font-weight:800">${esc(u.username)} ${u.is_admin ? '<span class="pill info">관리자</span>' : ''}</div>
+    <div class="muted">${u.display_name ? '디코: '+esc(u.display_name)+' · ' : ''}${u.active ? esc(u.plan_name)+' · '+date(u.plan_expires)+'까지 ('+u.days_left+'일)' : '플랜 없음'} · 방 ${u.rooms}개</div></div>
+    <span class="pill ${u.active ? 'ok' : 'off'}">${u.active ? '사용 중' : '만료'}</span>
+    <select id="plan-${u.id}" style="width:auto">${opts}</select>
+    <button class="soft" onclick="extend(this,${u.id},7)">+7일</button>
+    <button class="primary" onclick="extend(this,${u.id},30)">+30일</button>
+    <button class="danger" onclick="expire(this,${u.id})">바로 만료</button></div>`).join('') || '<div class="muted" style="text-align:center;padding:18px">회원이 없어요</div>';
+  list.forEach(u => { const s = document.getElementById('plan-'+u.id); if (u.plan) s.value = u.plan; });
+}
+document.getElementById('search').oninput = drawUsers;
+function extend(btn, id, days){
+  const plan = document.getElementById('plan-'+id).value;
+  act(btn, () => api(`/api/admin/users/${id}/extend`, { method:'POST', body:{ days, plan } }), days+'일 추가했어요', { keepDone:1100 }).then(loadUsers).then(loadStats).catch(()=>{});
+}
+function expire(btn, id){
+  if (btn.dataset.ask !== '1'){ btn.dataset.ask = '1'; btn.textContent = '정말 만료할까요?'; setTimeout(()=>{ btn.dataset.ask=''; btn.textContent='바로 만료'; }, 2500); return; }
+  act(btn, () => api(`/api/admin/users/${id}/extend`, { method:'POST', body:{ days:0 } }), '만료했어요', { keepDone:1000 }).then(loadUsers).then(loadStats).catch(()=>{});
+}
+
+(async () => {
+  try { await loadStats(); } catch(e){ if (e.status===401 || e.status===403){ location.href = '/'; return; } }
+  drawFilters(); loadPays();
+  setInterval(() => { loadStats(); if (!document.getElementById('tab-pay').classList.contains('hide') && !document.querySelector('.rejectBox')) loadPays(); }, 15000);
+})();
+</script>
+</body>
+</html>
