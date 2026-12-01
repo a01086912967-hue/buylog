@@ -22,8 +22,9 @@ const { resolveGrade } = require('./roles');
 const kakaoPanel = require('./kakaoPanel');
 
 const oauthStates = new Map(); // state -> { mode, accountId, exp }
-const PUBLIC_DIR = path.join(__dirname, 'public');
+const PUBLIC_DIR = __dirname; // 아이콘 파일들은 저장소 맨 위에 있어요 (STATIC 목록에 있는 파일만 보여줘요)
 const STATIC = {
+    '/logo.png': ['logo.png', 'image/png'],
     '/icon.svg': ['icon.svg', 'image/svg+xml'],
     '/icon-192.png': ['icon-192.png', 'image/png'],
     '/icon-512.png': ['icon-512.png', 'image/png'],

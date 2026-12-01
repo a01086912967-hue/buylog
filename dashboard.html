@@ -6,7 +6,9 @@
 <title>SODDU SHOP 대시보드</title>
 <meta name="theme-color" content="#4aa3f7">
 <meta name="description" content="티켓, 환영 메시지, 자동응답, 구매 통계를 한 곳에서 관리하는 릴리웨이 대시보드">
-<link rel="icon" id="favicon" href="data:,">
+<link rel="icon" id="favicon" href="/favicon.ico" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
 <style>
 :root {
   --sky1: #a9d8ff; --sky2: #cdeaff; --sky3: #eaf6ff;
@@ -39,7 +41,8 @@ a { color: var(--blue-d); }
 .top { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 14px;
   padding: 10px 28px; background: rgba(255,255,255,.72); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
 .brand { font-weight: 800; font-size: 19px; letter-spacing: .4px; display: flex; align-items: center; gap: 10px; cursor: pointer; white-space: nowrap; }
-.brand svg { width: 36px; height: 36px; border-radius: 10px; box-shadow: 0 3px 10px rgba(61,155,245,.35); flex: none; }
+.brand svg, .brand img { width: 38px; height: 38px; border-radius: 12px; box-shadow: 0 3px 10px rgba(61,155,245,.3); flex: none; background: #fff; object-fit: cover; transition: transform .5s cubic-bezier(.34,1.56,.64,1); }
+.brand:hover img { transform: rotate(-6deg) scale(1.06); }
 svg.i { vertical-align: -3px; margin-right: 7px; flex: none; }
 .nav button { display: flex; align-items: center; }
 .btn svg.i, .tag svg.i { margin-right: 6px; }
@@ -218,7 +221,7 @@ input[type=color] { width: 46px; height: 42px; padding: 2px; border-radius: 10px
 
 /* 첫 화면 */
 .hero { text-align: center; padding: 44px 10px 30px; }
-.hero .logo { width: 104px; height: 104px; border-radius: 28px; box-shadow: 0 14px 40px rgba(61,155,245,.4); display: block; margin: 0 auto; }
+.hero .logo { width: 112px; height: 112px; border-radius: 30px; box-shadow: 0 14px 40px rgba(61,155,245,.35); display: block; margin: 0 auto; background: #fff; object-fit: cover; animation: floaty 6s ease-in-out infinite; }
 .hero h1 { font-size: 40px; margin: 22px 0 10px; line-height: 1.2; }
 .hero p.lead { font-size: 18px; color: var(--muted); max-width: 560px; margin: 0 auto 26px; line-height: 1.6; }
 .hero .cta { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }
@@ -233,6 +236,47 @@ input[type=color] { width: 46px; height: 42px; padding: 2px; border-radius: 10px
 .sep::before, .sep::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .foot { text-align: center; color: var(--muted); font-size: 13px; margin-top: 40px; line-height: 1.8; }
 .foot a { color: var(--muted); }
+/* ===== 부드러운 움직임 ===== */
+:root { --spring: cubic-bezier(.34,1.56,.64,1); --soft: cubic-bezier(.22,1,.36,1); }
+.btn, .toplinks a, .toplinks button, .nav button, .chip, .seg label, .itemtabs button, .tabs button, .tri button, .qcard .tools button, .sw, tr.click td {
+  transition: transform .45s var(--spring), background .3s ease, color .3s ease, box-shadow .3s ease, border-color .3s ease, filter .3s ease; }
+.btn:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(61,155,245,.35); filter: none; }
+.btn:active:not(:disabled), .chip:active, .nav button:active, .itemtabs button:active, .tri button:active, .toplinks button:active, .qcard .tools button:active { transform: scale(.95); transition-duration: .12s; }
+.nav button:hover { transform: translateX(3px); }
+.nav button.on { box-shadow: 0 6px 16px rgba(61,155,245,.3); }
+.tabs button { position: relative; }
+.card { transition: transform .5s var(--spring), box-shadow .4s ease; }
+.card.srv:hover, .feat .card:hover, .stat:hover { transform: translateY(-4px); box-shadow: 0 16px 38px rgba(70,130,210,.2); }
+input, select, textarea { transition: border-color .3s ease, box-shadow .3s ease; }
+.sw:hover { background: rgba(255,255,255,.95); }
+.sw input, .seg input { transition: transform .35s var(--spring); } .sw input:active { transform: scale(.85); }
+#main.enter > *, .hero, .landing > *, .feat .card { animation: rise .6s var(--soft) both; }
+#main.enter > *:nth-child(2) { animation-delay: .05s; } #main.enter > *:nth-child(3) { animation-delay: .1s; } #main.enter > *:nth-child(n+4) { animation-delay: .14s; }
+.feat .card:nth-child(2) { animation-delay: .05s; } .feat .card:nth-child(3) { animation-delay: .1s; } .feat .card:nth-child(n+4) { animation-delay: .15s; }
+.ov { animation: fadein .3s ease both; backdrop-filter: blur(4px); }
+.ovbox { animation: sheet .5s var(--spring) both; }
+.toast { animation: toastin .5s var(--spring) both; display: inline-flex; align-items: center; gap: 8px; }
+.toast.out { animation: toastout .35s ease both; }
+.toast .ck { width: 20px; height: 20px; border-radius: 50%; background: #12a86b; display: inline-grid; place-items: center; font-size: 12px; animation: pop .5s var(--spring) both; }
+.savebar { animation: barup .55s var(--spring) both; }
+.savebar .in { transition: background .5s ease, border-color .5s ease; }
+.savebar.done .in { background: rgba(227,246,236,.97); border-color: rgba(18,168,107,.35); }
+.savebar.done .st { color: var(--ok); }
+.savebar .btn { min-width: 96px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.savebar .btn.ok { background: #12a86b; box-shadow: 0 6px 16px rgba(18,168,107,.3); animation: pop .5s var(--spring); }
+.spin { width: 15px; height: 15px; border-radius: 50%; border: 2.5px solid rgba(255,255,255,.4); border-top-color: #fff; animation: spin .8s linear infinite; }
+.bars .b i { transform-origin: bottom; animation: grow .8s var(--soft) both; }
+@keyframes rise { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sheet { from { opacity: 0; transform: translateY(30px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes toastin { from { opacity: 0; transform: translate(-50%, -14px) scale(.95); } to { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes toastout { to { opacity: 0; transform: translate(-50%, -10px) scale(.97); } }
+@keyframes barup { from { opacity: 0; transform: translateY(40px); } to { opacity: 1; transform: none; } }
+@keyframes pop { from { transform: scale(.8); } to { transform: none; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes grow { from { transform: scaleY(0); } to { transform: none; } }
+@keyframes floaty { 50% { transform: translateY(-8px); } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
 </style>
 </head>
 <body>
@@ -268,11 +312,8 @@ const IC = {
 };
 const ic = (n, s = 18) => `<svg class="i" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${IC[n]}"/></svg>`;
 const LOGO_INNER = '<rect width="512" height="512" rx="116" fill="url(#lgSky)"/><rect width="512" height="512" rx="116" fill="url(#lgGlow)"/><g opacity="0.55" fill="#fff"><rect x="296" y="120" width="130" height="38" rx="19"/><circle cx="344" cy="122" r="26"/><circle cx="384" cy="130" r="20"/></g><g fill="#f7fbff"><rect x="86" y="268" width="340" height="112" rx="56"/><circle cx="190" cy="266" r="76"/><circle cx="298" cy="236" r="94"/><circle cx="372" cy="294" r="60"/></g><path d="M146 138L156 168L186 178L156 188L146 218L136 188L106 178L136 168Z" fill="#fff"/><path d="M400 372L406 390L424 396L406 402L400 420L394 402L376 396L394 390Z" fill="#fff" opacity="0.9"/>';
-const logo = (cls = '') => `<svg class="${cls}" viewBox="0 0 512 512" role="img" aria-label="SODDU SHOP">${LOGO_INNER}</svg>`;
-(function () {
-  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="lgSky" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#9fd6ff"/><stop offset="0.55" stop-color="#4aa3f7"/><stop offset="1" stop-color="#2c7fe6"/></linearGradient></defs>' + LOGO_INNER.replace('url(#lgGlow)', 'none') + '</svg>';
-  document.getElementById('favicon').href = 'data:image/svg+xml,' + encodeURIComponent(svg);
-})();
+const logo = (cls = '') => `<img class="sitelogo ${cls}" src="/logo.png" alt="SODDU SHOP">`;
+/* 파비콘은 /favicon.ico (public/favicon-64.png) 를 써요 */
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const getP = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);
@@ -296,9 +337,13 @@ async function api(path, opts = {}) {
 
 let toastTimer;
 function toast(msg, err) {
-  $('#toast').innerHTML = `<div class="toast ${err ? 'err' : ''}">${esc(msg)}</div>`;
+  const ok = !err && /저장|완료|했어요/.test(msg);
+  $('#toast').innerHTML = `<div class="toast ${err ? 'err' : ''}">${ok ? '<span class="ck">✓</span>' : ''}${esc(msg)}</div>`;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => ($('#toast').innerHTML = ''), 3400);
+  toastTimer = setTimeout(() => {
+    const t = $('#toast .toast'); if (t) t.classList.add('out');
+    toastTimer = setTimeout(() => ($('#toast').innerHTML = ''), 350);
+  }, 3000);
 }
 
 // ---------- 라우팅 ----------
@@ -388,6 +433,11 @@ function renderSide() {
 
 function renderMain() {
   const main = $('#main'); if (!main) return;
+  if (state._lastHash !== location.hash) {   // 페이지가 바뀔 때만 부드럽게 등장
+    state._lastHash = location.hash;
+    main.classList.remove('enter'); void main.offsetWidth; main.classList.add('enter');
+    clearTimeout(state._enterT); state._enterT = setTimeout(() => main.classList.remove('enter'), 900);
+  }
   const p = state.page;
   const needGuild = !['home', 'account'].includes(p) && !p.startsWith('admin-');
   const showBar = ['panel', 'tsettings', 'welcome', 'auto'].includes(p);
@@ -985,6 +1035,9 @@ document.addEventListener('click', async (e) => {
 async function save() {
   if (state.busy) return false;
   state.busy = true;
+  const sb = $('#savebar'), sbtn = sb && sb.querySelector('[data-act="save"]');
+  if (sbtn) { sbtn.disabled = true; sbtn.innerHTML = '<span class="spin"></span>저장하는 중'; }
+  let ok = false;
   const isTickets = ['panel', 'tsettings', 'tickets'].includes(state.page);
   try {
     if (isTickets) {
@@ -997,12 +1050,28 @@ async function save() {
     state.dirty = false;
     state.cache = {};
     if (state.pid && !curPanel()) location.hash = `#/g/${state.gid}/tickets`;
-    toast('저장했어요.');
+    ok = true;
+    // 저장 완료: 버튼과 바가 초록색으로 바뀌었다가 부드럽게 돌아와요
+    const b2 = $('#savebar'), t2 = $('#stxt'), btn2 = b2 && b2.querySelector('[data-act="save"]');
+    if (b2) { b2.classList.remove('dirty'); b2.classList.add('done'); }
+    if (t2) t2.textContent = '저장을 완료했어요';
+    if (btn2) { btn2.classList.add('ok'); btn2.innerHTML = '✓ 완료'; }
+    toast('저장을 완료했어요');
     return true;
   } catch (err) { toast(err.message, true); return false; }
   finally {
-    state.busy = false;
-    if (['panel', 'tsettings', 'welcome', 'auto'].includes(state.page)) { renderBar(); if (state.page === 'auto') renderMain(); }
+    const page = state.page;
+    const refresh = () => {
+      state.busy = false;
+      if (!['panel', 'tsettings', 'welcome', 'auto'].includes(state.page)) return;
+      const b3 = $('#savebar'), t3 = $('#stxt'), btn3 = b3 && b3.querySelector('[data-act="save"]');
+      if (b3 && btn3 && state.page === page && page !== 'auto') {   // 바를 다시 그리지 않고 제자리에서 원래대로
+        b3.classList.remove('done'); b3.classList.toggle('dirty', state.dirty);
+        t3.textContent = state.dirty ? '저장하지 않은 변경사항이 있어요' : '모든 변경사항이 저장됐어요';
+        btn3.classList.remove('ok'); btn3.disabled = false; btn3.textContent = '저장';
+      } else { renderBar(); if (state.page === 'auto' && page === 'auto') renderMain(); }
+    };
+    if (ok) setTimeout(refresh, 1500); else refresh();
   }
 }
 
