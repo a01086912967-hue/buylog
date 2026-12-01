@@ -19,6 +19,7 @@ const store = require('./store');
 const tickets = require('./tickets');
 const community = require('./community');
 const { resolveGrade } = require('./roles');
+const kakaoPanel = require('./kakaoPanel');
 
 const oauthStates = new Map(); // state -> { mode, accountId, exp }
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -745,6 +746,7 @@ async function handle(req, res) {
         return startOAuth(req, res, 'link', acc.id);
     }
     if (p === '/callback') return handleCallback(req, res, u);
+    if (p === '/kakao') return kakaoPanel.handle(req, res, { sessionAccount, send, discordLogin: !!process.env.DISCORD_CLIENT_SECRET });
     if (p === '/logout') {
         const acc = sessionAccount(req);
         if (acc) logEvent(req, 'logout', acc);

@@ -75,6 +75,8 @@ svg.i { vertical-align: -3px; margin-right: 7px; flex: none; }
 .nav button { text-align: left; border: 0; background: transparent; padding: 10px 14px; border-radius: 12px; cursor: pointer; font-weight: 600; color: var(--muted); }
 .nav button:hover { background: rgba(61,155,245,.1); }
 .nav button.on { background: linear-gradient(135deg,#7cc4ff,#3d9bf5); color: #fff; }
+.nav button.kk { color: #1E63B8; background: #EAF4FD; }
+.nav button.kk:hover { background: #DCEAFB; }
 
 h1 { margin: 0 0 4px; font-size: 28px; }
 h2 { margin: 0 0 6px; font-size: 21px; }
@@ -377,6 +379,7 @@ function renderSide() {
       ${nb('#/', ic('home') + '서버 목록', p === 'home')}`;
   }
   h += `${nb('#/account', ic('sliders') + '내 계정', p === 'account')}`;
+  h += `<div class="sec">카카오톡</div><button class="kk" data-act="kakao">${ic('chat')}카카오봇 패널</button>`;
   if (me.isAdmin) {
     h += `<div class="sec">관리자 전용</div>${nb('#/admin/logs', ic('shield') + '로그인 기록', p === 'admin-logs')}${nb('#/admin/accounts', ic('users') + '계정 목록', p === 'admin-accounts')}${nb('#/admin/site', ic('link') + '첫 화면 링크', p === 'admin-site')}`;
   }
@@ -904,6 +907,7 @@ document.addEventListener('click', async (e) => {
   const T_ = T(), panels = T_ && T_.panels, p = state.pid ? curPanel() : null;
 
   if (act === 'auth-open') { e.preventDefault(); state.auth = el.dataset.mode; if (!state.me) renderLanding($('#app')); else go('#/'); window.scrollTo(0, 0); return; }
+  if (act === 'kakao') { location.href = '/kakao'; return; }
   if (act === 'logout') { try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch (_) {} state.me = null; state.data = null; state.guilds = []; state.dirty = false; location.hash = '#/'; render(); return; }
   if (act === 'tab') { state.tab = el.dataset.tab; history.replaceState(null, '', `#/g/${state.gid}/p/${state.pid}/${state.tab}`); renderMain(); return; }
   if (act === 'opt-pick') { state.optIdx = +el.dataset.i; renderTab(); return; }
