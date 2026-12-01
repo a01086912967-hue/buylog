@@ -1,0 +1,42 @@
+services:
+  # 서버 안에서 돌아가는 안드로이드 (봇 카카오 계정 + 메신저봇R)
+  redroid:
+    image: redroid/redroid:12.0.0_64only-latest
+    privileged: true
+    restart: unless-stopped
+    volumes:
+      - ./android-data:/data
+    ports:
+      - "127.0.0.1:5555:5555"   # 외부에 안 열고, SSH 터널로만 화면 접속
+    command:
+      - androidboot.redroid_width=720
+      - androidboot.redroid_height=1280
+      - androidboot.redroid_dpi=320
+      - androidboot.redroid_fps=15
+      - androidboot.use_memfd=true
+
+  # 웹 대시보드 + 카톡 자동조작
+  controller:
+    build: ./controller
+    restart: unless-stopped
+    depends_on:
+      - redroid
+    env_file: .env
+    environment:
+      - DEVICE_SERIAL=redroid:5555
+    volumes:
+      - ./controller-data:/data
+
+  # 도메인 + HTTPS 자동 (Let's Encrypt)
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    env_file: .env
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - ./caddy-data:/data
+    depends_on:
+      - controller
