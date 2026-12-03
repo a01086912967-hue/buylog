@@ -722,7 +722,7 @@ async function handle(req, res) {
         const html = fs.readFileSync(path.join(__dirname, 'dashboard.html'));
         return send(res, 200, html, {
             'Content-Security-Policy':
-                "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+                "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src 'self' https://cdn.jsdelivr.net; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         });
     }
     if (req.method === 'GET' && STATIC[p]) {
