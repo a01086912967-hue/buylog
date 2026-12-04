@@ -30,6 +30,7 @@ const oauthStates = new Map(); // state -> { mode, accountId, exp }
 const PUBLIC_DIR = __dirname; // 아이콘 파일들은 저장소 맨 위에 있어요 (STATIC 목록에 있는 파일만 보여줘요)
 const STATIC = {
     '/logo.png': ['logo.png', 'image/png'],
+    '/og.png': ['og.png', 'image/png'],
     '/icon.svg': ['icon.svg', 'image/svg+xml'],
     '/icon-192.png': ['icon-192.png', 'image/png'],
     '/icon-512.png': ['icon-512.png', 'image/png'],
@@ -826,7 +827,7 @@ async function handle(req, res) {
     if (p === '/api/public' && req.method === 'GET') {
         const links = siteLinks();
         return send(res, 200, {
-            botName: client && client.user ? client.user.username : '릴리웨이',
+            botName: client && client.user ? client.user.username : 'SODDU SHOP',
             botAvatar: client && client.user ? client.user.displayAvatarURL({ extension: 'png', size: 128 }) : null,
             servers: client ? client.guilds.cache.size : 0,
             discordLogin: !!process.env.DISCORD_CLIENT_SECRET,
