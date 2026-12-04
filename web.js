@@ -11,6 +11,7 @@
 //   (선택) SUPPORT_URL / CONTACT_URL / INVITE_URL : 첫 화면 링크 기본값 (대시보드 관리자 화면에서도 바꿀 수 있어요)
 //   (권장) APPLY_KEY / (선택) APPLY_CHANNEL_ID : 진행자 신청 (apply.js 맨 위 설명 참고)
 //   (선택) SUPPORT_CHANNEL_ID : 새 문의 알림 채널 (inquiry.js 참고)
+//   RESEND_API_KEY / MAIL_FROM : 회원가입 이메일 인증·비밀번호 찾기 메일 (mailer.js 참고)
 
 const http = require('http');
 const crypto = require('crypto');
@@ -23,6 +24,7 @@ const community = require('./community');
 const { resolveGrade } = require('./roles');
 const apply = require('./apply');
 const inquiry = require('./inquiry');
+const mailer = require('./mailer');
 
 const oauthStates = new Map(); // state -> { mode, accountId, exp }
 const PUBLIC_DIR = __dirname; // 아이콘 파일들은 저장소 맨 위에 있어요 (STATIC 목록에 있는 파일만 보여줘요)
@@ -266,8 +268,16 @@ function accountView(a) {
         avatar: a.avatar || null,
         discordId: a.discordId || null,
         hasPassword: !!a.pw,
+        email: a.email || null,
         isAdmin: isAdmin(a),
     };
+}
+const findAccountByEmail = (email) => store.allAccounts().find((a) => a.email && a.email === email) || null;
+function pwProblem(password, username) {
+    if (password.length < 8 || password.length > 100) return '비밀번호는 8자 이상이어야 해요.';
+    if (!/[a-zA-Z]/.test(password) || !/\d/.test(password)) return '비밀번호에 영문과 숫자를 모두 넣어 주세요.';
+    if (username && password.toLowerCase().includes(username)) return '비밀번호에 아이디를 넣을 수 없어요.';
+    return null;
 }
 
 // ---------- 디스코드 OAuth ----------
@@ -361,35 +371,88 @@ async function handleAuth(req, res, p) {
     const ip = getIp(req);
     const now = Date.now();
 
+    // ----- 이메일 인증번호 보내기 / 확인 -----
+    if (p === '/api/auth/email/send') {
+        const email = mailer.normEmail(body.email);
+        const purpose = body.purpose === 'reset' ? 'reset' : 'signup';
+        if (!mailer.validEmail(email)) return send(res, 400, { error: '이메일 주소를 다시 확인해 주세요.' });
+        if (store.recentCount('mail', ip, now - 10 * 60 * 1000) >= 6) return send(res, 429, { error: '인증 요청이 너무 많아요. 10분 뒤에 다시 해 주세요.' });
+        const exists = findAccountByEmail(email);
+        if (purpose === 'signup' && exists) return send(res, 409, { error: '이미 가입된 이메일이에요. 로그인하거나 비밀번호 찾기를 해 주세요.' });
+        logEvent(req, 'mail', null, { username: email, detail: purpose === 'signup' ? '가입 인증번호 요청' : '비밀번호 찾기 요청' });
+        // 비밀번호 찾기는 가입 여부를 알려주지 않으려고, 없는 이메일이어도 "보냈어요"라고 답해요
+        if (purpose === 'reset' && !exists) return send(res, 200, { ok: true, expiresIn: 300 });
+        try {
+            await mailer.sendCode(email, purpose);
+        } catch (e) {
+            return send(res, e.code === 429 ? 429 : 502, { error: e.message });
+        }
+        return send(res, 200, { ok: true, expiresIn: 300 });
+    }
+    if (p === '/api/auth/email/verify') {
+        const email = mailer.normEmail(body.email);
+        const purpose = body.purpose === 'reset' ? 'reset' : 'signup';
+        const r = mailer.verifyCode(email, purpose, String(body.code || '').slice(0, 10));
+        if (r.error) return send(res, 400, { error: r.error });
+        return send(res, 200, { token: r.token });
+    }
+    if (p === '/api/auth/check-username') {
+        const username = String(body.username || '').trim().toLowerCase();
+        if (!/^[a-z0-9_]{4,20}$/.test(username)) return send(res, 200, { ok: false, msg: '영문 소문자, 숫자, _ 로 4~20자예요.' });
+        return send(res, 200, store.findAccountByUsername(username) ? { ok: false, msg: '이미 사용 중인 아이디예요.' } : { ok: true, msg: '사용할 수 있는 아이디예요.' });
+    }
+
+    if (p === '/api/auth/reset') {
+        const email = mailer.useToken(body.token, 'reset', false);
+        if (!email) return send(res, 400, { error: '인증이 만료됐어요. 처음부터 다시 해 주세요.' });
+        const acc = findAccountByEmail(email);
+        if (!acc) return send(res, 400, { error: '가입된 계정을 찾을 수 없어요.' });
+        const password = String(body.password || '');
+        const bad = pwProblem(password, acc.username);
+        if (bad) return send(res, 400, { error: bad });
+        if (String(body.password2 || '') !== password) return send(res, 400, { error: '비밀번호 확인이 일치하지 않아요.' });
+        mailer.useToken(body.token, 'reset');
+        store.updateAccount(acc.id, { pw: await hashPassword(password) });
+        store.deleteAccountSessions(acc.id);
+        logEvent(req, 'action', acc, { detail: '비밀번호 찾기로 비밀번호 변경' });
+        return send(res, 200, { ok: true, username: acc.username });
+    }
+
     if (p === '/api/auth/signup') {
         const username = String(body.username || '').trim().toLowerCase();
         const password = String(body.password || '');
-        if (body.consent !== true) return send(res, 400, { error: '로그인 기록과 IP 수집에 동의해야 가입할 수 있어요.' });
-        if (!/^[a-z0-9_]{3,20}$/.test(username)) return send(res, 400, { error: '아이디는 영문 소문자, 숫자, _ 로 3~20자예요.' });
-        if (password.length < 8 || password.length > 100) return send(res, 400, { error: '비밀번호는 8자 이상이어야 해요.' });
-        if (password.toLowerCase().includes(username)) return send(res, 400, { error: '비밀번호에 아이디를 포함할 수 없어요.' });
+        const ag = body.agree || {};
+        if (!(ag.terms === true && ag.privacy === true && ag.age === true)) return send(res, 400, { error: '필수 약관에 모두 동의해야 가입할 수 있어요.' });
+        const email = mailer.useToken(body.emailToken, 'signup', false);
+        if (!email) return send(res, 400, { error: '이메일 인증이 만료됐어요. 다시 인증해 주세요.', step: 'email' });
+        if (!/^[a-z0-9_]{4,20}$/.test(username)) return send(res, 400, { error: '아이디는 영문 소문자, 숫자, _ 로 4~20자예요.' });
+        const bad = pwProblem(password, username);
+        if (bad) return send(res, 400, { error: bad });
+        if (String(body.password2 || '') !== password) return send(res, 400, { error: '비밀번호 확인이 일치하지 않아요.' });
         if (store.recentCount('signup', ip, now - 60 * 60 * 1000) >= 5) {
             return send(res, 429, { error: '가입 시도가 너무 많아요. 잠시 후 다시 해주세요.' });
         }
         if (store.findAccountByUsername(username)) return send(res, 409, { error: '이미 사용 중인 아이디예요.' });
+        if (findAccountByEmail(email)) return send(res, 409, { error: '이미 가입된 이메일이에요.', step: 'email' });
+        mailer.useToken(body.emailToken, 'signup');
         const acc = store.createAccount({ username, pw: await hashPassword(password), name: username });
-        store.updateAccount(acc.id, { lastLoginTs: now, lastIp: ip });
+        store.updateAccount(acc.id, { lastLoginTs: now, lastIp: ip, email, emailVerifiedTs: now, agreeTs: now, marketing: ag.marketing === true });
         const sid = store.createSession(acc.id);
         logEvent(req, 'signup', acc);
         return send(res, 200, { account: accountView(acc) }, { 'Set-Cookie': setSidCookie(req, sid) });
     }
 
     if (p === '/api/auth/login') {
-        const username = String(body.username || '').trim().toLowerCase().slice(0, 40);
+        const username = String(body.username || '').trim().toLowerCase().slice(0, 254);
         const password = String(body.password || '').slice(0, 200);
         if (store.recentFails(ip, now - 15 * 60 * 1000) >= 10 || store.recentFails(username, now - 15 * 60 * 1000) >= 8) {
             return send(res, 429, { error: '로그인 시도가 너무 많아요. 15분 뒤에 다시 해주세요.' });
         }
-        const acc = store.findAccountByUsername(username);
+        const acc = username.includes('@') ? findAccountByEmail(mailer.normEmail(username)) : store.findAccountByUsername(username);
         const ok = await checkPassword(password, acc && acc.pw);
         if (!acc || !ok) {
             logEvent(req, 'fail', null, { username, detail: '아이디 또는 비밀번호가 올바르지 않아요' });
-            return send(res, 401, { error: '아이디 또는 비밀번호가 올바르지 않아요.' });
+            return send(res, 401, { error: '아이디(이메일) 또는 비밀번호가 올바르지 않아요.' });
         }
         store.updateAccount(acc.id, { lastLoginTs: now, lastIp: ip });
         const sid = store.createSession(acc.id);
@@ -411,7 +474,8 @@ async function handleAuth(req, res, p) {
         if (!acc.pw) return send(res, 400, { error: '디스코드로만 만든 계정이라 비밀번호가 없어요.' });
         const cur = String(body.current || '');
         const next = String(body.next || '');
-        if (next.length < 8 || next.length > 100) return send(res, 400, { error: '새 비밀번호는 8자 이상이어야 해요.' });
+        const badNext = pwProblem(next, acc.username);
+        if (badNext) return send(res, 400, { error: badNext });
         if (store.recentFails(`pw:${acc.id}`, now - 15 * 60 * 1000) >= 5) return send(res, 429, { error: '잠시 후 다시 시도해 주세요.' });
         if (!(await checkPassword(cur, acc.pw))) {
             logEvent(req, 'fail', null, { username: `pw:${acc.id}`, detail: '비밀번호 변경 실패' });
@@ -660,7 +724,7 @@ function pickStore(id) {
 async function handleAdminApi(req, res, account, sub) {
     if (req.method === 'GET' && sub === 'logs') {
         const u = new URL(req.url, 'http://localhost');
-        const type = ['signup', 'login', 'fail', 'discord_login', 'discord_link', 'logout', 'action'].includes(u.searchParams.get('type'))
+        const type = ['signup', 'login', 'fail', 'discord_login', 'discord_link', 'logout', 'action', 'mail'].includes(u.searchParams.get('type'))
             ? u.searchParams.get('type')
             : null;
         const limit = Math.min(500, Math.max(10, parseInt(u.searchParams.get('limit'), 10) || 200));
@@ -679,6 +743,7 @@ async function handleAdminApi(req, res, account, sub) {
                 createdTs: a.createdTs,
                 lastLoginTs: a.lastLoginTs,
                 lastIp: a.lastIp,
+                email: a.email || null,
                 isAdmin: isAdmin(a),
             }));
         return send(res, 200, { accounts: list });
