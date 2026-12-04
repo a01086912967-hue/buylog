@@ -9,6 +9,7 @@
 //   (선택) PUBLIC_URL     : 사이트 주소를 직접 지정 (예: https://xxxx.up.railway.app)
 //   (선택) ADMIN_DISCORD_IDS : 관리자 디스코드 ID들 (쉼표로 구분). 없으면 봇 주인이 관리자예요.
 //   (선택) SUPPORT_URL / CONTACT_URL / INVITE_URL : 첫 화면 링크 기본값 (대시보드 관리자 화면에서도 바꿀 수 있어요)
+//   (권장) APPLY_KEY / (선택) APPLY_CHANNEL_ID : 진행자 신청 (apply.js 맨 위 설명 참고)
 
 const http = require('http');
 const crypto = require('crypto');
@@ -19,7 +20,7 @@ const store = require('./store');
 const tickets = require('./tickets');
 const community = require('./community');
 const { resolveGrade } = require('./roles');
-const kakaoPanel = require('./kakaoPanel');
+const apply = require('./apply');
 
 const oauthStates = new Map(); // state -> { mode, accountId, exp }
 const PUBLIC_DIR = __dirname; // 아이콘 파일들은 저장소 맨 위에 있어요 (STATIC 목록에 있는 파일만 보여줘요)
@@ -722,7 +723,7 @@ async function handle(req, res) {
         const html = fs.readFileSync(path.join(__dirname, 'dashboard.html'));
         return send(res, 200, html, {
             'Content-Security-Policy':
-                "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src 'self' https://cdn.jsdelivr.net; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+                "default-src 'self'; img-src 'self' https: data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src 'self' https://cdn.jsdelivr.net; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         });
     }
     if (req.method === 'GET' && STATIC[p]) {
@@ -747,7 +748,6 @@ async function handle(req, res) {
         return startOAuth(req, res, 'link', acc.id);
     }
     if (p === '/callback') return handleCallback(req, res, u);
-    if (p === '/kakao') return kakaoPanel.handle(req, res, { sessionAccount, send, discordLogin: !!process.env.DISCORD_CLIENT_SECRET });
     if (p === '/logout') {
         const acc = sessionAccount(req);
         if (acc) logEvent(req, 'logout', acc);
@@ -780,9 +780,13 @@ async function handle(req, res) {
             return send(res, 200, { account: accountView(account), guilds, discordLogin: !!process.env.DISCORD_CLIENT_SECRET });
         }
 
+        const applyCtx = { send, getIp, logEvent, client };
+        if (p === '/api/apply' || p.startsWith('/api/apply/')) return apply.handleUser(req, res, p, account, applyCtx);
+
         const am = p.match(/^\/api\/admin\/(.*)$/);
         if (am) {
             if (!isAdmin(account)) return send(res, 403, { error: '관리자만 볼 수 있어요.' });
+            if (am[1] === 'applications' || am[1].startsWith('applications/')) return apply.handleAdmin(req, res, am[1], account, applyCtx);
             return handleAdminApi(req, res, account, am[1]);
         }
 
