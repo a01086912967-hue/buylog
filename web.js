@@ -10,6 +10,7 @@
 //   (선택) ADMIN_DISCORD_IDS : 관리자 디스코드 ID들 (쉼표로 구분). 없으면 봇 주인이 관리자예요.
 //   (선택) SUPPORT_URL / CONTACT_URL / INVITE_URL : 첫 화면 링크 기본값 (대시보드 관리자 화면에서도 바꿀 수 있어요)
 //   (권장) APPLY_KEY / (선택) APPLY_CHANNEL_ID : 진행자 신청 (apply.js 맨 위 설명 참고)
+//   (선택) SUPPORT_CHANNEL_ID : 새 문의 알림 채널 (inquiry.js 참고)
 
 const http = require('http');
 const crypto = require('crypto');
@@ -21,6 +22,7 @@ const tickets = require('./tickets');
 const community = require('./community');
 const { resolveGrade } = require('./roles');
 const apply = require('./apply');
+const inquiry = require('./inquiry');
 
 const oauthStates = new Map(); // state -> { mode, accountId, exp }
 const PUBLIC_DIR = __dirname; // 아이콘 파일들은 저장소 맨 위에 있어요 (STATIC 목록에 있는 파일만 보여줘요)
@@ -782,6 +784,9 @@ async function handle(req, res) {
 
         const applyCtx = { send, getIp, logEvent, client };
         if (p === '/api/apply' || p.startsWith('/api/apply/')) return apply.handleUser(req, res, p, account, applyCtx);
+        if (p === '/api/inquiry' || p.startsWith('/api/inquiry/') || p === '/api/admin/inquiries') {
+            return inquiry.handle(req, res, p, account, { ...applyCtx, isAdmin, baseUrl });
+        }
 
         const am = p.match(/^\/api\/admin\/(.*)$/);
         if (am) {
