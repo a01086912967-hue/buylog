@@ -119,16 +119,18 @@ function summary(q, admin) {
         name: q.name,
         avatar: q.avatar,
         last: l ? { from: l.from, text: l.image ? '(사진)' : l.text.slice(0, 80), ts: l.ts } : null,
+        agent: q.agent || null,
         unread: unreadFor(q, admin),
         count: q.messages.length,
     };
 }
+const pub = (m) => ({ id: m.id, from: m.from, name: m.name, avatar: m.avatar || null, text: m.text, image: m.image ? { id: m.image.id } : null, ts: m.ts });
 function full(q, admin) {
     const out = {
         ...summary(q, admin),
         readUserTs: q.readUserTs || 0,
         readAdminTs: q.readAdminTs || 0,
-        messages: q.messages.map((m) => ({ id: m.id, from: m.from, name: m.name, text: m.text, image: m.image ? { id: m.image.id } : null, ts: m.ts })),
+        messages: q.messages.map(pub),
     };
     if (admin) Object.assign(out, { accountId: q.accountId, username: q.username, discordId: q.discordId, ip: q.ip, online: isOnline(q.accountId) });
     return out;
@@ -185,7 +187,8 @@ function addMessage(q, msg, ctx, req) {
         q.readUserTs = msg.ts;
     }
     save();
-    emit(q, 'msg', (admin) => ({ id: q.id, message: { id: msg.id, from: msg.from, name: msg.name, text: msg.text, image: msg.image ? { id: msg.image.id } : null, ts: msg.ts } }));
+    if (msg.from === 'admin') q.agent = { name: msg.name, avatar: msg.avatar || null };
+    emit(q, 'msg', { id: q.id, message: pub(msg) });
     emitUpdate(q);
 
     // 사용자가 사이트를 안 보고 있으면 디스코드 DM으로 알려줘요 (문의당 10분에 한 번)
@@ -194,7 +197,7 @@ function addMessage(q, msg, ctx, req) {
         const url = `${ctx.baseUrl(req)}/#/support/${q.id}`;
         ctx.client.users
             .fetch(q.discordId)
-            .then((u) => u.send(`**[SODDU SHOP] 문의에 답변이 왔어요**\n「${q.title}」\n${url}`))
+            .then((u) => u.send(`**[SODDU SHOP] ${msg.name} 매니저가 답변했어요**\n「${q.title}」\n${url}`))
             .catch(() => {});
     }
 }
@@ -227,14 +230,12 @@ async function handle(req, res, p, account, ctx) {
         } catch (e) {
             return send(res, 400, { error: '요청 형식이 올바르지 않아요.' });
         }
-        const category = CATS[b.category] ? b.category : '';
-        const title = clean(b.title, 60);
+        const category = CATS[b.category] ? b.category : 'etc';
         const text = clean(b.text, 2000);
-        if (!category) return send(res, 400, { error: '문의 종류를 골라 주세요.' });
-        if (title.length < 2) return send(res, 400, { error: '제목을 2자 이상 적어 주세요.' });
-        if (text.length < 5) return send(res, 400, { error: '내용을 5자 이상 적어 주세요.' });
+        const title = clean(b.title, 60) || clean(text.replace(/\s+/g, ' '), 40);
+        if (!text) return send(res, 400, { error: '내용을 적어 주세요.' });
         if (list.filter((q) => q.accountId === account.id && q.status !== 'closed').length >= 3) {
-            return send(res, 429, { error: '진행 중인 문의가 3개 있어요. 기존 문의에서 이어서 물어봐 주세요.' });
+            return send(res, 429, { error: '진행 중인 상담이 3개 있어요. 기존 상담에서 이어서 물어봐 주세요.' });
         }
         if (limited(`new:${account.id}`, 5, 60 * 60 * 1000)) return send(res, 429, { error: '문의를 너무 많이 만들었어요. 잠시 후 다시 해 주세요.' });
         const now = Date.now();
@@ -277,7 +278,8 @@ async function handle(req, res, p, account, ctx) {
     const asAdmin = admin && !mine;
     const sub = m[2] || '';
     const from = asAdmin ? 'admin' : 'user';
-    const myName = asAdmin ? 'SODDU SHOP 운영진' : q.name;
+    const myName = asAdmin ? account.discordName || account.name || account.username || '운영진' : q.name;
+    const myAvatar = asAdmin ? account.avatar || null : q.avatar || null;
 
     if (sub === '' && req.method === 'GET') {
         const now = Date.now();
@@ -311,10 +313,10 @@ async function handle(req, res, p, account, ctx) {
         const text = clean(b.text, 2000);
         if (!text) return send(res, 400, { error: '내용을 적어 주세요.' });
         if (q.status === 'closed') q.status = 'open';
-        const msg = { id: newId(), from, name: myName, text, ts: Date.now() };
-        if (asAdmin) msg.by = account.discordName || account.username || account.id;
+        const msg = { id: newId(), from, name: myName, avatar: myAvatar, text, ts: Date.now() };
+        if (asAdmin) msg.by = account.id;
         addMessage(q, msg, ctx, req);
-        return send(res, 200, { message: { id: msg.id, from, name: myName, text, image: null, ts: msg.ts } });
+        return send(res, 200, { message: pub(msg) });
     }
 
     if (sub === 'image' && req.method === 'POST') {
@@ -332,9 +334,9 @@ async function handle(req, res, p, account, ctx) {
         const imgId = newId();
         fs.writeFileSync(path.join(FILES, `${imgId}.${t[1]}`), buf);
         if (q.status === 'closed') q.status = 'open';
-        const msg = { id: newId(), from, name: myName, text: '', image: { id: imgId, mime: t[0], ext: t[1], size: buf.length }, ts: Date.now() };
+        const msg = { id: newId(), from, name: myName, avatar: myAvatar, text: '', image: { id: imgId, mime: t[0], ext: t[1], size: buf.length }, ts: Date.now() };
         addMessage(q, msg, ctx, req);
-        return send(res, 200, { message: { id: msg.id, from, name: myName, text: '', image: { id: imgId }, ts: msg.ts } });
+        return send(res, 200, { message: pub(msg) });
     }
 
     if (m[3] && req.method === 'GET') {
