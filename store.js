@@ -586,6 +586,10 @@ function deleteAccount(id) {
     for (const [k, s] of Object.entries(db.sessions)) if (s.accountId === id) delete db.sessions[k];
     save();
 }
+function deleteAccountSessions(id) {
+    for (const [k, s] of Object.entries(db.sessions)) if (s.accountId === id) delete db.sessions[k];
+    save();
+}
 function allAccounts() {
     return Object.values(db.accounts);
 }
@@ -692,6 +696,7 @@ module.exports = {
     createAccount,
     updateAccount,
     deleteAccount,
+    deleteAccountSessions,
     allAccounts,
     addLog,
     getLogs,
