@@ -316,7 +316,10 @@ tr.click:hover td { background: var(--soft3); }
 .fsec .n { width: 32px; height: 32px; border-radius: 11px; background: var(--soft); color: var(--blue-d); display: grid; place-items: center; font-weight: 800; flex: none; transition: background .4s, color .4s; }
 .fsec.done .n { background: var(--blue); color: #fff; }
 .req { color: var(--blue); margin-left: 3px; } .opt2 { color: var(--muted2); font-weight: 500; margin-left: 4px; font-size: 12px; }
-input[type=date] { width: 100%; padding: 12px 14px; border-radius: 14px; border: 1.5px solid var(--line); background: #fff; outline: none; min-height: 48px; }
+input[type=date] { -webkit-appearance: none; appearance: none; display: block; width: 100%; min-width: 0; max-width: 100%; height: 48px; padding: 0 14px; border-radius: 14px; border: 1.5px solid var(--line); background: #fff; outline: none; text-align: left; line-height: 46px; }
+input[type=date]::-webkit-date-and-time-value { text-align: left; margin: 0; }
+input[type=date]::-webkit-datetime-edit { padding: 0; }
+.cols > div, .field { min-width: 0; }
 .field.bad input, .field.bad select, .field.bad textarea { border-color: #F2A7B6; box-shadow: 0 0 0 4px rgba(242,167,182,.22); }
 .field.bad { animation: shake .4s ease; }
 .dcme { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 16px; background: var(--soft3); }
