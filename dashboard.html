@@ -512,6 +512,25 @@ input[type=date]::-webkit-datetime-edit { padding: 0; }
 @keyframes bubin { from { opacity: 0; transform: translate(-10px, 8px) scale(.96); } to { opacity: 1; transform: none; } }
 @keyframes bubinr { from { opacity: 0; transform: translate(10px, 8px) scale(.96); } to { opacity: 1; transform: none; } }
 @keyframes dot { 0%, 60%, 100% { transform: none; opacity: .5; } 30% { transform: translateY(-4px); opacity: 1; } }
+.authcard { overflow: hidden; }
+.authcard.bad { animation: shake .4s ease; }
+.steps.su { margin: 16px 0 18px; } .steps.su div.cur span { color: var(--navy); }
+.sustep.fwd { animation: stepin .45s var(--soft-e) both; } .sustep.bwd { animation: stepback .45s var(--soft-e) both; }
+.pwwrap { position: relative; } .pwwrap input { padding-right: 48px; }
+.eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 38px; height: 38px; border: 0; background: transparent; border-radius: 10px; color: var(--muted2); cursor: pointer; display: grid; place-items: center; transition: color .3s, background .3s; }
+.eye:hover { background: var(--soft3); } .eye.on { color: var(--blue); } .eye svg.i { margin: 0; }
+.pwmeter { height: 6px; border-radius: 99px; background: var(--line2); margin-top: 10px; overflow: hidden; }
+.pwmeter i { display: block; height: 100%; width: 0; border-radius: 99px; transition: width .4s var(--soft-e), background .3s; } .pwmeter i.weak { background: #F2A7B6; } .pwmeter i.mid { background: #F5C46B; } .pwmeter i.strong { background: #22A66C; }
+.rules { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; font-size: 12.5px; color: var(--muted2); } .rules span { transition: color .3s; } .rules span.ok { color: var(--ok); font-weight: 700; }
+.hint.chk.ok { color: var(--ok); font-weight: 700; } .hint.chk.no { color: var(--danger); font-weight: 600; }
+input.code { letter-spacing: 8px; font-size: 20px; font-weight: 800; text-align: center; font-family: ui-monospace, Menlo, monospace; }
+.timer { min-width: 54px; text-align: center; font-weight: 800; color: var(--blue-d); font-variant-numeric: tabular-nums; } .timer.end { color: var(--danger); }
+.codef { animation: rise .45s var(--soft-e) both; }
+.linkbtn { display: block; margin: 12px auto 0; border: 0; background: transparent; color: var(--muted); font-size: 13.5px; cursor: pointer; padding: 6px 10px; border-radius: 10px; } .linkbtn:hover { background: var(--soft3); }
+input[type=email] { width: 100%; padding: 12px 14px; border-radius: 14px; border: 1.5px solid var(--line); background: #fff; outline: none; transition: border-color .3s, box-shadow .3s; }
+input[type=email]:disabled { background: var(--soft3); color: var(--muted); }
+@keyframes stepin { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
+@keyframes stepback { from { opacity: 0; transform: translateX(-24px); } to { opacity: 1; transform: none; } }
 @keyframes shimmer { to { transform: translateX(100%); } }
 @keyframes rowin { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @keyframes fadeout { to { opacity: 0; } }
@@ -768,7 +787,6 @@ function renderMain() {
 // ---------- 첫 화면 (로그인 전) ----------
 function renderLanding(app) {
   const l = L(), pub = state.pub || {};
-  const login = state.auth === 'login';
   app.innerHTML = `<section class="hero">${logo("logo")}
     <h1>SODDU SHOP<br>봇 대시보드</h1>
     <p class="lead">티켓, 환영·퇴장 메시지, 자동응답, 구매 로그와 서버 통계를<br>웹에서 쉽게 설정하고 확인해요.</p>
@@ -780,32 +798,177 @@ function renderLanding(app) {
       <div class="card"><div class="ic">${ic('user', 24)}</div><b>유저 정보</b><span>등급, 구매 금액, 초대 수를 검색하고 수정</span></div>
       <div class="card"><div class="ic">${ic('userplus', 24)}</div><b>환영 / 퇴장</b><span>들어오고 나갈 때 보낼 메시지와 자동 역할</span></div>
       <div class="card"><div class="ic">${ic('chat', 24)}</div><b>자동응답</b><span>명령어를 정해두면 봇이 알아서 답해요</span></div></div>
-      <div class="card authcard"><h2>${login ? '로그인' : '회원가입'}</h2>
-        <form id="authform" autocomplete="on">
-          <div class="field"><label>아이디</label><input type="text" name="username" autocomplete="username" maxlength="20" placeholder="영문 소문자, 숫자, _ (3~20자)"></div>
-          <div class="field"><label>비밀번호</label><input type="password" name="password" autocomplete="${login ? 'current-password' : 'new-password'}" maxlength="100" placeholder="${login ? '' : '8자 이상'}"></div>
-          ${login ? '' : `<label class="sw"><input type="checkbox" name="consent"><div><b>[필수] 이용약관·개인정보 수집에 동의해요</b><span>보안을 위해 로그인 시간, IP 주소, 접속 기기 정보를 기록하고 관리자만 볼 수 있어요. <a href="#/terms" data-go="#/terms">이용약관</a> · <a href="#/privacy" data-go="#/privacy">개인정보처리방침</a></span></div></label>`}
-          <div class="err" id="autherr"></div>
-          <button class="btn big" style="width:100%" type="submit">${login ? '로그인' : '가입하기'}</button></form>
-        <div class="row" style="justify-content:center;margin-top:12px"><span class="muted">${login ? '처음이세요?' : '이미 계정이 있나요?'}</span><a href="#" data-act="auth-open" data-mode="${login ? 'signup' : 'login'}">${login ? '회원가입' : '로그인'}</a></div>
-        ${pub.discordLogin ? `<div class="sep">또는</div><a class="btn dc big" style="width:100%;text-align:center" href="/login">디스코드로 계속하기</a>` : ''}
-        <p class="hint" style="margin-top:14px">서버를 관리하려면 로그인 후 디스코드 계정을 한 번 연결해야 해요. 로그인할 때 접속 기록(시간·IP)이 남아요.</p></div></div>
+      ${authCard()}</div>
     ${footerHtml()}`;
-  const f = $('#authform');
+  bindAuth(); startTimer(); pwCheck();
+}
+
+// ---------- 로그인 / 회원가입(약관 → 이메일 인증 → 계정 정보) / 비밀번호 찾기 ----------
+const newSU = () => ({ step: 1, agree: { terms: false, privacy: false, age: false, marketing: false }, email: '', sent: false, exp: 0, token: '', username: '', pw: '', pw2: '', uname: null });
+function authCard() {
+  const m = state.auth;
+  if (m === 'signup') return signupCard();
+  if (m === 'reset') return resetCard();
+  const pub = state.pub || {};
+  return `<div class="card authcard" id="authcard"><h2>로그인</h2>
+    <form id="authform" autocomplete="on">
+      <div class="field"><label>아이디 또는 이메일</label><input type="text" name="username" autocomplete="username" maxlength="254" value="${esc(state.lastUser || '')}" autocapitalize="none" spellcheck="false"></div>
+      <div class="field"><label>비밀번호</label><div class="pwwrap"><input type="password" name="password" autocomplete="current-password" maxlength="100"><button type="button" class="eye" data-act="pweye" aria-label="비밀번호 보기">${EYE}</button></div></div>
+      <div class="err" id="autherr"></div>
+      <button class="btn big" style="width:100%" type="submit">로그인</button></form>
+    <div class="row between" style="margin-top:14px"><a href="#" data-act="auth-open" data-mode="reset" class="muted">비밀번호를 잊으셨나요?</a><span><span class="muted">처음이세요?</span> <a href="#" data-act="auth-open" data-mode="signup"><b>회원가입</b></a></span></div>
+    ${pub.discordLogin ? `<div class="sep">또는</div><a class="btn dc big" style="width:100%;text-align:center" href="/login">디스코드로 계속하기</a>` : ''}
+    <p class="hint" style="margin-top:14px">서버를 관리하려면 로그인 후 디스코드 계정을 한 번 연결해야 해요. 로그인할 때 접속 기록(시간·IP)이 남아요.</p></div>`;
+}
+const EYE = '<svg class="i" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const stepsBar = (n, names) => `<div class="steps su">${names.map((t, i) => `<div class="${i + 1 < n ? 'done' : i + 1 === n ? 'cur' : ''}"><i style="--w:${i + 1 < n ? 100 : i + 1 === n ? 50 : 0}%"></i><span>${i + 1}. ${t}</span></div>`).join('')}</div>`;
+function signupCard() {
+  const s = state.su || (state.su = newSU());
+  const ag = s.agree, req = ag.terms && ag.privacy && ag.age;
+  const it = (k, title, detail, opt) => `<div class="it"><label><input type="checkbox" data-sua="${k}" ${ag[k] ? 'checked' : ''}><span><b style="color:${opt ? 'var(--muted)' : 'var(--blue)'}">[${opt ? '선택' : '필수'}]</b> ${title}</span></label>${detail ? `<button type="button" class="more" data-act="agree-more" data-k="su-${k}">자세히</button>` : ''}</div>${detail ? `<div class="detail" id="ad-su-${k}"><div><div class="in">${detail}</div></div></div>` : ''}`;
+  let body = '';
+  if (s.step === 1) body = `<p class="muted" style="margin:0 0 14px">SODDU SHOP 서비스 이용을 위해 약관에 동의해 주세요.</p>
+    <div class="agree"><label class="all"><input type="checkbox" id="suall" ${ag.terms && ag.privacy && ag.age && ag.marketing ? 'checked' : ''}>전체 동의하기<span class="muted" style="font-weight:500;font-size:12.5px;margin-left:auto">선택 항목 포함</span></label>
+      ${it('terms', '이용약관 동의', `SODDU SHOP 서비스 이용 조건, 계정 관리, 금지 행위, 이용 제한 등에 관한 내용이에요. <a href="#/terms" data-go="#/terms">이용약관 전문 보기</a>`)}
+      ${it('privacy', '개인정보 수집·이용 동의', `<table class="ctable"><tr><th>항목</th><th>목적</th><th>보유 기간</th></tr><tr><td>아이디, 비밀번호(암호화), 이메일</td><td>회원 식별, 로그인, 비밀번호 찾기</td><td rowspan="2">계정 삭제 시까지</td></tr><tr><td>접속 IP, 기기·브라우저 정보, 접속 일시</td><td>부정 로그인 방지, 보안</td></tr></table>동의를 거부할 수 있지만, 거부하면 가입할 수 없어요. <a href="#/privacy" data-go="#/privacy">개인정보처리방침</a>`)}
+      ${it('age', '만 14세 이상이에요', '')}
+      ${it('marketing', '이벤트·공지 이메일 받기', '할인 이벤트, 새 기능, 중요한 공지를 이메일로 알려드려요. 언제든 그만 받을 수 있어요.', true)}</div>
+    <button class="btn big" style="width:100%;margin-top:16px" data-act="su-next" ${req ? '' : 'disabled'}>동의하고 다음</button>`;
+  if (s.step === 2) body = `<p class="muted" style="margin:0 0 14px">계정 보호와 비밀번호 찾기에 쓸 이메일을 인증해 주세요.</p>
+    <div class="field"><label>이메일</label><div class="inline"><input type="email" id="suemail" value="${esc(s.email)}" placeholder="example@gmail.com" autocomplete="email" autocapitalize="none" ${s.token ? 'disabled' : ''}>
+      ${s.token ? '<span class="tag ok" style="padding:10px 14px">인증 완료</span>' : `<button class="btn ghost" style="white-space:nowrap" data-act="su-send">${s.sent ? '다시 받기' : '인증번호 받기'}</button>`}</div></div>
+    ${s.sent && !s.token ? `<div class="field codef"><label>인증번호 6자리</label><div class="inline"><input type="text" id="sucode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" class="code"><span class="timer" id="sutimer"></span></div>
+      <div class="hint">메일이 안 보이면 스팸함도 확인해 주세요.</div></div>
+      <button class="btn big" style="width:100%" data-act="su-verify">인증하기</button>` : ''}
+    ${s.token ? '<button class="btn big" style="width:100%" data-act="su-go3">다음</button>' : ''}
+    <div class="err" id="autherr"></div><button class="linkbtn" data-act="su-back">이전으로</button>`;
+  if (s.step === 3) body = `<p class="muted" style="margin:0 0 14px">로그인할 때 쓸 아이디와 비밀번호를 정해 주세요.</p>
+    <div class="field"><label>아이디</label><input type="text" id="suuser" value="${esc(s.username)}" maxlength="20" placeholder="영문 소문자, 숫자, _ (4~20자)" autocomplete="username" autocapitalize="none" spellcheck="false"><div class="hint chk" id="suuserh"></div></div>
+    <div class="field"><label>비밀번호</label><div class="pwwrap"><input type="password" id="supw" value="${esc(s.pw)}" maxlength="100" placeholder="영문 + 숫자 8자 이상" autocomplete="new-password"><button type="button" class="eye" data-act="pweye">${EYE}</button></div>
+      <div class="pwmeter"><i id="supwbar"></i></div><div class="rules" id="surules"></div></div>
+    <div class="field"><label>비밀번호 확인</label><div class="pwwrap"><input type="password" id="supw2" value="${esc(s.pw2)}" maxlength="100" placeholder="한 번 더 입력" autocomplete="new-password"><button type="button" class="eye" data-act="pweye">${EYE}</button></div><div class="hint chk" id="supw2h"></div></div>
+    <div class="err" id="autherr"></div>
+    <button class="btn big" style="width:100%" data-act="su-submit" id="susub">가입하기</button><button class="linkbtn" data-act="su-back">이전으로</button>`;
+  return `<div class="card authcard" id="authcard"><div class="row between"><h2 style="margin:0">회원가입</h2><a href="#" data-act="auth-open" data-mode="login" class="muted" style="font-size:13.5px">로그인으로</a></div>
+    ${stepsBar(s.step, ['약관 동의', '이메일 인증', '계정 정보'])}<div class="sustep" id="sustep">${body}</div></div>`;
+}
+function resetCard() {
+  const s = state.rs || (state.rs = { step: 1, email: '', sent: false, exp: 0, token: '' });
+  let body;
+  if (s.step === 1) body = `<p class="muted" style="margin:0 0 14px">가입할 때 인증한 이메일로 인증번호를 보내드려요.</p>
+    <div class="field"><label>이메일</label><div class="inline"><input type="email" id="rsemail" value="${esc(s.email)}" placeholder="example@gmail.com" autocomplete="email" autocapitalize="none"><button class="btn ghost" style="white-space:nowrap" data-act="rs-send">${s.sent ? '다시 받기' : '인증번호 받기'}</button></div></div>
+    ${s.sent ? `<div class="field codef"><label>인증번호 6자리</label><div class="inline"><input type="text" id="rscode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" class="code"><span class="timer" id="sutimer"></span></div></div>
+      <button class="btn big" style="width:100%" data-act="rs-verify">인증하기</button>` : ''}`;
+  else body = `<p class="muted" style="margin:0 0 14px">새 비밀번호를 정해 주세요. 바꾸면 다른 기기에서는 로그아웃돼요.</p>
+    <div class="field"><label>새 비밀번호</label><div class="pwwrap"><input type="password" id="supw" maxlength="100" placeholder="영문 + 숫자 8자 이상" autocomplete="new-password"><button type="button" class="eye" data-act="pweye">${EYE}</button></div><div class="pwmeter"><i id="supwbar"></i></div><div class="rules" id="surules"></div></div>
+    <div class="field"><label>새 비밀번호 확인</label><div class="pwwrap"><input type="password" id="supw2" maxlength="100" autocomplete="new-password"><button type="button" class="eye" data-act="pweye">${EYE}</button></div><div class="hint chk" id="supw2h"></div></div>
+    <button class="btn big" style="width:100%" data-act="rs-submit">비밀번호 바꾸기</button>`;
+  return `<div class="card authcard" id="authcard"><div class="row between"><h2 style="margin:0">비밀번호 찾기</h2><a href="#" data-act="auth-open" data-mode="login" class="muted" style="font-size:13.5px">로그인으로</a></div>
+    ${stepsBar(s.step, ['이메일 인증', '새 비밀번호'])}<div class="sustep" id="sustep">${body}<div class="err" id="autherr"></div></div></div>`;
+}
+function redrawAuth(dir) {
+  const c = $('#authcard'); if (!c) return;
+  c.outerHTML = authCard();
+  const st = $('#sustep'); if (st && dir) st.classList.add(dir > 0 ? 'fwd' : 'bwd');
+  bindAuth(); startTimer(); pwCheck();
+  const first = $('#authcard input:not([disabled]):not([type=checkbox])'); if (first && dir && innerWidth > 860) first.focus();
+}
+function bindAuth() {
+  const f = $('#authform'); if (!f) return;
   f.addEventListener('submit', async (e) => {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(f));
-    const body = { username: d.username, password: d.password };
-    if (!login) body.consent = !!d.consent;
     const btn = f.querySelector('button[type=submit]'); btn.disabled = true;
     try {
-      const r = await api(login ? '/api/auth/login' : '/api/auth/signup', { method: 'POST', body: JSON.stringify(body) });
+      await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ username: d.username, password: d.password }) });
       state.me = null; state.guilds = [];
       if (state.afterLogin) { const h = state.afterLogin; state.afterLogin = null; location.hash = h; }
       await load();
-      if (!login && !r.account.discordId) toast('가입 완료! 서버를 관리하려면 내 계정에서 디스코드를 연결해 주세요.');
-    } catch (err) { $('#autherr').textContent = err.message; btn.disabled = false; }
+    } catch (err) { $('#autherr').textContent = err.message; btn.disabled = false; shake('#authcard'); }
   });
+}
+function shake(sel) { const el = $(sel); if (el) { el.classList.remove('bad'); void el.offsetWidth; el.classList.add('bad'); } }
+let timerT;
+function startTimer() {
+  clearInterval(timerT);
+  const s = state.auth === 'reset' ? state.rs : state.su; const el = $('#sutimer'); if (!el || !s || !s.exp) return;
+  const tick = () => { const left = Math.max(0, Math.round((s.exp - Date.now()) / 1000)); if (!$('#sutimer')) return clearInterval(timerT);
+    el.textContent = left ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '만료됨'; el.classList.toggle('end', !left); if (!left) clearInterval(timerT); };
+  tick(); timerT = setInterval(tick, 1000);
+}
+function pwRules(pw) { return [['8자 이상', pw.length >= 8], ['영문 포함', /[a-zA-Z]/.test(pw)], ['숫자 포함', /\d/.test(pw)], ['특수문자 (선택)', /[^a-zA-Z0-9]/.test(pw)]]; }
+function pwCheck() {
+  const p1 = $('#supw'), p2 = $('#supw2'); if (!p1) return;
+  const r = pwRules(p1.value), score = r.filter((x) => x[1]).length + (p1.value.length >= 12 ? 1 : 0);
+  $('#surules').innerHTML = r.map(([t, ok]) => `<span class="${ok ? 'ok' : ''}">${ok ? '✓' : '·'} ${t}</span>`).join('');
+  const bar = $('#supwbar'); bar.style.width = p1.value ? Math.min(100, score * 20) + '%' : '0'; bar.className = score >= 4 ? 'strong' : score >= 3 ? 'mid' : 'weak';
+  const h = $('#supw2h'); if (h) { const ok = p2.value && p2.value === p1.value; h.textContent = !p2.value ? '' : ok ? '✓ 비밀번호가 일치해요' : '비밀번호가 일치하지 않아요'; h.className = 'hint chk ' + (!p2.value ? '' : ok ? 'ok' : 'no'); }
+}
+const checkUser = debounce(async (v) => {
+  const h = $('#suuserh'); if (!h) return;
+  if (!v) { h.textContent = ''; h.className = 'hint chk'; state.su.uname = null; return; }
+  try { const r = await api('/api/auth/check-username', { method: 'POST', body: JSON.stringify({ username: v }) }); if ($('#suuser') && $('#suuser').value.trim().toLowerCase() === v) { h.textContent = (r.ok ? '✓ ' : '') + r.msg; h.className = 'hint chk ' + (r.ok ? 'ok' : 'no'); state.su.uname = r.ok; } } catch (_) {}
+}, 350);
+document.addEventListener('input', (e) => {
+  const t = e.target, s = state.su;
+  if (t.id === 'suemail' && s) s.email = t.value;
+  if (t.id === 'rsemail' && state.rs) state.rs.email = t.value;
+  if (t.id === 'suuser' && s) { t.value = t.value.toLowerCase().replace(/\s/g, ''); s.username = t.value; checkUser(t.value.trim()); }
+  if (t.id === 'supw' || t.id === 'supw2') { if (s && state.auth === 'signup') s[t.id === 'supw' ? 'pw' : 'pw2'] = t.value; pwCheck(); }
+  if (t.id === 'sucode' || t.id === 'rscode') { t.value = t.value.replace(/\D/g, '').slice(0, 6); if (t.value.length === 6) $(`[data-act="${t.id === 'sucode' ? 'su' : 'rs'}-verify"]`).click(); }
+});
+document.addEventListener('change', (e) => {
+  const t = e.target, s = state.su; if (!s) return;
+  if (t.dataset && t.dataset.sua) { s.agree[t.dataset.sua] = t.checked; redrawAgree(); }
+  if (t.id === 'suall') { for (const k of Object.keys(s.agree)) s.agree[k] = t.checked; document.querySelectorAll('[data-sua]').forEach((x) => (x.checked = t.checked)); redrawAgree(); }
+});
+function redrawAgree() { const s = state.su, ag = s.agree; const b = $('[data-act="su-next"]'); if (b) b.disabled = !(ag.terms && ag.privacy && ag.age); const all = $('#suall'); if (all) all.checked = Object.values(ag).every(Boolean); }
+async function authAct(act, el) {
+  const s = state.su, rs = state.rs, err = (m) => { const x = $('#autherr'); if (x) x.textContent = m; shake('#authcard'); };
+  if (act === 'pweye') { const i = el.parentElement.querySelector('input'); i.type = i.type === 'password' ? 'text' : 'password'; el.classList.toggle('on', i.type === 'text'); return true; }
+  if (act === 'su-next') { s.step = 2; redrawAuth(1); return true; }
+  if (act === 'su-back') { s.step--; redrawAuth(-1); return true; }
+  if (act === 'su-go3') { s.step = 3; redrawAuth(1); return true; }
+  if (act === 'su-send' || act === 'rs-send') {
+    const o = act === 'su-send' ? s : rs, email = (o.email || '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) return err('이메일 주소를 다시 확인해 주세요.'), true;
+    el.disabled = true; el.innerHTML = '<span class="spin" style="border-color:rgba(47,127,224,.3);border-top-color:var(--blue)"></span>';
+    try { const r = await api('/api/auth/email/send', { method: 'POST', body: JSON.stringify({ email, purpose: act === 'su-send' ? 'signup' : 'reset' }) }); o.sent = true; o.exp = Date.now() + r.expiresIn * 1000; redrawAuth(0); toast('인증번호를 보냈어요. 메일함을 확인해 주세요!'); setTimeout(() => { const c = $('#sucode') || $('#rscode'); if (c) c.focus(); }, 50); }
+    catch (x) { el.disabled = false; el.textContent = o.sent ? '다시 받기' : '인증번호 받기'; err(x.message); }
+    return true;
+  }
+  if (act === 'su-verify' || act === 'rs-verify') {
+    const o = act === 'su-verify' ? s : rs, code = ($('#sucode') || $('#rscode')).value;
+    if (code.length !== 6) return err('인증번호 6자리를 입력해 주세요.'), true;
+    el.disabled = true;
+    try { const r = await api('/api/auth/email/verify', { method: 'POST', body: JSON.stringify({ email: o.email.trim(), code, purpose: act === 'su-verify' ? 'signup' : 'reset' }) }); o.token = r.token; toast('이메일 인증을 완료했어요');
+      if (act === 'su-verify') { redrawAuth(0); setTimeout(() => { if (state.su && state.su.step === 2) { state.su.step = 3; redrawAuth(1); } }, 700); } else { rs.step = 2; redrawAuth(1); } }
+    catch (x) { el.disabled = false; err(x.message); const c = $('#sucode') || $('#rscode'); if (c) { c.value = ''; c.focus(); } }
+    return true;
+  }
+  if (act === 'su-submit') {
+    if (state.su.uname === false) return err('다른 아이디를 써 주세요.'), true;
+    if (!pwRules(s.pw).slice(0, 3).every((x) => x[1])) return err('비밀번호는 영문과 숫자를 넣어 8자 이상으로 해 주세요.'), true;
+    if (s.pw !== s.pw2) return err('비밀번호 확인이 일치하지 않아요.'), true;
+    el.disabled = true; el.innerHTML = '<span class="spin"></span>가입하는 중';
+    try {
+      await api('/api/auth/signup', { method: 'POST', body: JSON.stringify({ username: s.username.trim(), password: s.pw, password2: s.pw2, emailToken: s.token, agree: s.agree }) });
+      state.su = null; state.me = null; state.guilds = [];
+      if (state.afterLogin) { const h = state.afterLogin; state.afterLogin = null; location.hash = h; }
+      await load(); toast('가입을 완료했어요! 환영해요.');
+    } catch (x) { el.disabled = false; el.textContent = '가입하기'; if (/이메일/.test(x.message) && /만료|가입된/.test(x.message)) { s.token = ''; s.sent = false; s.step = 2; redrawAuth(-1); } err(x.message); }
+    return true;
+  }
+  if (act === 'rs-submit') {
+    const pw = $('#supw').value, pw2 = $('#supw2').value;
+    if (!pwRules(pw).slice(0, 3).every((x) => x[1])) return err('비밀번호는 영문과 숫자를 넣어 8자 이상으로 해 주세요.'), true;
+    if (pw !== pw2) return err('비밀번호 확인이 일치하지 않아요.'), true;
+    el.disabled = true;
+    try { const r = await api('/api/auth/reset', { method: 'POST', body: JSON.stringify({ token: rs.token, password: pw, password2: pw2 }) }); state.rs = null; state.lastUser = r.username || ''; state.auth = 'login'; redrawAuth(-1); toast('비밀번호를 바꿨어요. 새 비밀번호로 로그인해 주세요.'); }
+    catch (x) { el.disabled = false; err(x.message); }
+    return true;
+  }
+  return false;
 }
 
 // ---------- 서버 목록 ----------
@@ -825,6 +988,7 @@ function pgAccount(main) {
   main.innerHTML = `<h1>내 계정</h1><p class="muted">로그인 방법과 디스코드 연결을 관리해요.</p>
     <div class="cols gap"><div class="card"><h2>계정 정보</h2>
       <div class="field"><label>아이디</label><div>${me.username ? esc(me.username) : '<span class="muted">(디스코드로만 만든 계정)</span>'}</div></div>
+      <div class="field"><label>이메일</label><div>${me.email ? `${esc(me.email)} <span class="tag ok">인증됨</span>` : '<span class="muted">(등록 안 됨)</span>'}</div></div>
       <div class="field"><label>디스코드 연결</label>${me.discordId ? `<span class="tag ok">연결됨</span> <span class="muted mono">${esc(me.discordId)}</span>` : `<span class="tag off">연결 안 됨</span>
         <div class="hint">서버를 관리하려면 연결이 필요해요.</div>${state.pub.discordLogin ? `<a class="btn dc sm" style="margin-top:8px" href="/link/discord">디스코드 계정 연결하기</a>` : '<div class="hint">(DISCORD_CLIENT_SECRET 설정 필요)</div>'}`}</div>
       ${me.isAdmin ? '<div class="field"><label>권한</label><span class="tag">관리자 (봇 주인)</span></div>' : ''}
@@ -1148,7 +1312,7 @@ async function pgUsers(main) {
   searchUsers('');
   if (state.pendingUser) { const id = state.pendingUser; state.pendingUser = null; showUser(id); }
 }
-const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 async function searchUsers(q) {
   try {
     const r = await api(`/api/guild/${state.gid}/users?q=${encodeURIComponent(q)}`);
@@ -1911,8 +2075,10 @@ document.addEventListener('click', async (e) => {
   const T_ = T(), panels = T_ && T_.panels, p = state.pid ? curPanel() : null;
 
   if (act === 'apply-landing') { state.auth = 'login'; renderLanding($('#app')); toast('로그인하면 바로 진행자 신청을 할 수 있어요.'); state.afterLogin = '#/apply'; const f = $('#authform'); if (f) f.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' }); return; }
+  if (await authAct(act, el)) { e.preventDefault(); return; }
+  if (act === 'auth-open' && !state.me && $('#authcard')) { e.preventDefault(); const m = el.dataset.mode; if (m === 'signup' && !state.su) state.su = newSU(); if (m === 'reset') state.rs = null; state.auth = m; redrawAuth(m === 'login' ? -1 : 1); return; }
   if (act === 'auth-open') { e.preventDefault(); state.auth = el.dataset.mode; if (!state.me) renderLanding($('#app')); else go('#/'); window.scrollTo(0, 0); return; }
-  if (act === 'logout') { stopSupport(); try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch (_) {} state.me = null; state.data = null; state.guilds = []; state.dirty = false; location.hash = '#/'; render(); return; }
+  if (act === 'logout') { stopSupport(); state.auth = 'login'; state.su = null; state.rs = null; try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); } catch (_) {} state.me = null; state.data = null; state.guilds = []; state.dirty = false; location.hash = '#/'; render(); return; }
   if (act === 'tab') { state.tab = el.dataset.tab; history.replaceState(null, '', `#/g/${state.gid}/p/${state.pid}/${state.tab}`); renderMain(); return; }
   if (act === 'opt-pick') { state.optIdx = +el.dataset.i; renderTab(); return; }
   if (act === 'perm') { if (p) { p.perms.ownerPerms[el.dataset.key] = el.dataset.v; markDirty(); renderTab(); } return; }
