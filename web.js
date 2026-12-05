@@ -275,6 +275,11 @@ function accountView(a) {
     };
 }
 // ---------- 첫 화면: 서버 자랑 (누구나 볼 수 있어요, 1분마다 새로 계산) ----------
+// 봇이 구매 기록을 저장하기 시작한 10월 28일 이전 거래 (첫 화면 숫자에만 더해요)
+const LEGACY = { purchases: 1200, robux: 3000000 };
+// 구매자 수 = 이 역할(브론즈)을 가진 멤버 수
+const BUYER_ROLE_ID = '1457383788236505299';
+let membersFetchedTs = 0;
 let showcaseCache = { ts: 0, data: null };
 const maskName = (n) => {
     const s = [...String(n || '').trim()];
@@ -299,11 +304,17 @@ async function showcase() {
     if (guild) {
         const all = store.getPurchases(guild.id, { limit: 1e9 });
         const week = Date.now() - 7 * 24 * 60 * 60 * 1000;
+        // 역할 인원을 정확히 세려고 멤버 목록을 10분마다 새로 받아요
+        if (Date.now() - membersFetchedTs > 10 * 60 * 1000) {
+            membersFetchedTs = Date.now();
+            await guild.members.fetch().catch(() => null);
+        }
+        const role = guild.roles.cache.get(BUYER_ROLE_ID);
         stats = {
             members: guild.memberCount || 0,
-            purchases: all.length,
-            buyers: new Set(all.map((x) => x.buyerId)).size,
-            robux: all.reduce((n, x) => n + (x.robux || 0), 0),
+            purchases: all.length + LEGACY.purchases,
+            buyers: role ? role.members.size : new Set(all.map((x) => x.buyerId)).size,
+            robux: all.reduce((n, x) => n + (x.robux || 0), 0) + LEGACY.robux,
             week: all.filter((x) => x.ts >= week).length,
         };
     }
