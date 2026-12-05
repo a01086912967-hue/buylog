@@ -27,7 +27,11 @@ function save() {
     }
 }
 
-const DEFAULT_NOTE = '입금 전에 이중창(송금 확인 화면)을 캡처해서 먼저 보내 주세요.\n입금자명은 안내된 이름으로 꼭 맞춰 주세요.\n입금 후 "입금했어요"라고 알려 주시면 바로 확인해 드려요.';
+const DEFAULT_NOTE = '입금 후 이중창 인증을 보내 주세요. (디스코드 대화와 송금 완료 화면을 앱 전환 화면에서 함께 캡처)\n대리 입금(3자 입금)은 받지 않아요. 본인 명의 계좌로만 입금해 주세요.\n입금자명은 안내된 이름으로 맞춰 주세요.';
+const PREV_NOTE = '입금 후 이중창 인증을 보내 주세요. (디스코드 대화와 송금 완료 화면을 앱 전환 화면에서 함께 캡처)\n대신 입금(3자 입금)은 받지 않아요. 본인 명의 계좌로만 입금해 주세요.\n입금자명은 안내된 이름으로 맞춰 주세요.';
+// 예전 기본 문구로 저장된 경우 새 문구로 바꿔서 보여줘요
+const OLD_NOTE = '입금 전에 이중창(송금 확인 화면)을 캡처해서 먼저 보내 주세요.\n입금자명은 안내된 이름으로 꼭 맞춰 주세요.\n입금 후 "입금했어요"라고 알려 주시면 바로 확인해 드려요.';
+const noteOf = (info) => (!info.note || [OLD_NOTE, PREV_NOTE].includes(info.note.trim()) ? DEFAULT_NOTE : info.note.replace(/대신 입금/g, '대리 입금'));
 const ACCENT = 0x7cc4ff;
 const getInfo = (uid) => db[uid] || null;
 const won = (n) => `${Math.round(n).toLocaleString('ko-KR')}원`;
@@ -67,12 +71,12 @@ function card(info, sellerName, o) {
         type: 17,
         accent_color: ACCENT,
         components: [
-            { type: 10, content: `## 입금 안내\n-# SODDU SHOP · 판매자 ${sellerName}${o.item ? ` · ${o.item}` : ''}` },
+            { type: 10, content: `## 입금 안내\n-# SODDU SHOP · 판매자 ${sellerName}${o.item ? ` · ${o.item}` : ''}\n**${sellerName}** 님의 저장된 입금 안내 정보예요.` },
             { type: 14, divider: true, spacing: 1 },
             { type: 10, content: lines.join('\n') },
             { type: 14, divider: true, spacing: 1 },
-            { type: 10, content: (info.note || DEFAULT_NOTE).split('\n').filter(Boolean).map((l) => `> ${l}`).join('\n') },
-            { type: 10, content: '-# 예금주 이름이 다르거나, 티켓 밖에서 다른 계좌를 받았다면 입금하지 말고 운영진에게 알려 주세요.' },
+            { type: 10, content: noteOf(info).split('\n').filter(Boolean).map((l) => `> ${l}`).join('\n') },
+            { type: 10, content: '-# SODDU SHOP 공식 입금 안내 · 본인 명의 계좌로만 입금해 주세요 · sodx.shop' },
             {
                 type: 1,
                 components: [
@@ -84,156 +88,218 @@ function card(info, sellerName, o) {
     };
 }
 
-// ---------- 이중창 예시 이미지 ----------
-function maskAcc(a) {
-    const d = String(a);
-    return d.length > 6 ? d.slice(0, 4) + d.slice(4, -3).replace(/\d/g, '*') + d.slice(-3) : d;
-}
+// ---------- 이중창 인증 예시 이미지 ----------
+// 이중창 인증 = 송금을 마친 뒤 앱 전환 화면에서 [디스코드 대화]와 [은행 앱 송금 완료]가 함께 보이게 캡처한 사진
+// 목적: 다른 사람이 입금하는 3자 입금(대리 입금)을 막아요.
 async function renderExample(info, amount) {
     ensureFonts();
     const W = 1200, H = 760;
     const c = createCanvas(W, H);
     const ctx = c.getContext('2d');
-    // 배경
-    const bg = ctx.createLinearGradient(0, 0, W, H);
-    bg.addColorStop(0, '#EAF4FD');
-    bg.addColorStop(1, '#D6E9FB');
-    rr(ctx, 0, 0, W, H, 40);
-    ctx.fillStyle = bg;
-    ctx.fill();
-
-    // 휴대폰 화면 모형
-    const px = 70, py = 60, pw = 470, ph = 640;
-    ctx.save();
-    ctx.shadowColor = 'rgba(27,43,68,0.18)';
-    ctx.shadowBlur = 40;
-    ctx.shadowOffsetY = 14;
-    rr(ctx, px, py, pw, ph, 46);
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
-    ctx.restore();
-    rr(ctx, px, py, pw, ph, 46);
-    setStroke(ctx, '#D3E2F3', 3);
-    ctx.stroke();
-    rr(ctx, px + pw / 2 - 50, py + 18, 100, 10, 5);
-    ctx.fillStyle = '#E3ECF6';
-    ctx.fill();
-
+    const amt = amount ? won(amount) : '19,000원';
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#8AA3C2';
-    ctx.font = '22px NSK';
-    ctx.fillText('송금 확인', px + 40, py + 82);
 
-    const amt = amount ? won(amount) : '19,000원';
-    ctx.fillStyle = '#1B2B44';
-    let f = fit(ctx, `${info.holder}님에게`, 'NSKB', 38, 24, pw - 80);
-    ctx.font = `${f.size}px NSKB`;
-    ctx.fillText(f.text, px + 40, py + 140);
-    f = fit(ctx, `${amt}을 보낼까요?`, 'NSKB', 38, 24, pw - 80);
-    ctx.font = `${f.size}px NSKB`;
-    ctx.fillText(f.text, px + 40, py + 190);
-
-    // 정보 줄
-    const rows = [
-        ['받는 분', info.holder, 1],
-        ['받는 계좌', `${info.bank} ${maskAcc(info.account)}`, 0],
-        ['보낼 금액', amt, 2],
-        ['받는 분 통장 표시', '내 입금자명', 0],
-    ];
-    const marks = [];
-    rows.forEach(([k, v, mark], i) => {
-        const y = py + 262 + i * 64;
-        ctx.font = '22px NSK';
-        ctx.fillStyle = '#8AA3C2';
-        ctx.fillText(k, px + 40, y);
-        const fv = fit(ctx, v, 'NSKB', 24, 16, 230);
-        ctx.font = `${fv.size}px NSKB`;
-        ctx.fillStyle = '#1B2B44';
-        ctx.textAlign = 'right';
-        ctx.fillText(fv.text, px + pw - 40, y);
-        ctx.textAlign = 'left';
-        if (mark) {
-            rr(ctx, px + 24, y - 36, pw - 48, 54, 16);
-            setStroke(ctx, '#F25C6E', 3);
-            ctx.stroke();
-            marks.push([mark, px + pw - 8, y - 9]);
-        }
-        if (i < rows.length - 1) {
-            ctx.beginPath();
-            ctx.moveTo(px + 40, y + 30);
-            ctx.lineTo(px + pw - 40, y + 30);
-            setStroke(ctx, '#EEF3F9', 2);
-            ctx.stroke();
-        }
-    });
-    // 보내기 버튼
-    rr(ctx, px + 32, py + ph - 110, pw - 64, 72, 22);
-    ctx.fillStyle = '#2F7FE0';
+    // 전체 배경
+    let g = ctx.createLinearGradient(0, 0, W, H);
+    g.addColorStop(0, '#F3F8FE');
+    g.addColorStop(1, '#E3EFFC');
+    rr(ctx, 0, 0, W, H, 40);
+    ctx.fillStyle = g;
     ctx.fill();
-    ctx.font = '26px NSKB';
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.fillText('보내기', px + pw / 2, py + ph - 64);
-    ctx.textAlign = 'left';
-    // 캡처 표시 (점선 테두리)
+
+    // ----- 휴대폰 (일반적인 폰 비율 약 9:19.5) - 실제 앱 전환 화면 느낌 -----
+    const px = 70, py = 24, pw = 330, ph = 712;
     ctx.save();
-    ctx.setLineDash([12, 10]);
-    rr(ctx, px - 16, py - 16, pw + 32, ph - 140, 54);
-    setStroke(ctx, '#2F7FE0', 3);
-    ctx.stroke();
+    ctx.shadowColor = 'rgba(27,43,68,0.28)'; ctx.shadowBlur = 44; ctx.shadowOffsetY = 16;
+    rr(ctx, px - 11, py - 11, pw + 22, ph + 22, 60);
+    ctx.fillStyle = '#20242C';
+    ctx.fill();
     ctx.restore();
-    marks.push([3, px + pw + 8, py + 40]);
+    rr(ctx, px - 11, py - 11, pw + 22, ph + 22, 60);
+    setStroke(ctx, '#3A404B', 2);
+    ctx.stroke();
 
-    const num = (n, x, y) => {
-        ctx.beginPath();
-        ctx.arc(x, y, 22, 0, Math.PI * 2);
-        ctx.fillStyle = n === 3 ? '#2F7FE0' : '#F25C6E';
+    ctx.save();
+    rr(ctx, px, py, pw, ph, 50);
+    ctx.clip();
+    // 배경화면: 흐린 하늘 + 빛 번짐 (앱 전환 화면은 배경이 흐려져 보여요)
+    g = ctx.createLinearGradient(px, py, px, py + ph);
+    g.addColorStop(0, '#8FB7E6');
+    g.addColorStop(0.45, '#6F9BD3');
+    g.addColorStop(1, '#3E5F95');
+    ctx.fillStyle = g;
+    ctx.fillRect(px, py, pw, ph);
+    const blob = (x, y, r, col) => { const rg = ctx.createRadialGradient(x, y, 0, x, y, r); rg.addColorStop(0, col); rg.addColorStop(1, 'rgba(255,255,255,0)'); ctx.fillStyle = rg; ctx.fillRect(x - r, y - r, r * 2, r * 2); };
+    blob(px + 40, py + 90, 230, 'rgba(255,255,255,0.5)');
+    blob(px + pw - 20, py + 330, 180, 'rgba(190,220,255,0.35)');
+    blob(px + 80, py + ph - 40, 220, 'rgba(120,170,235,0.45)');
+    ctx.fillStyle = 'rgba(10,20,40,0.12)';
+    ctx.fillRect(px, py, pw, ph);
+
+    // 상태 표시줄 (시간 · 신호 · 와이파이 · 배터리)
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '17px NSKB';
+    ctx.fillText('9:41', px + 34, py + 38);
+    for (let i = 0; i < 4; i++) { rr(ctx, px + pw - 102 + i * 6, py + 33 - (i + 1) * 3, 4, (i + 1) * 3, 1); ctx.fill(); }
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+    for (const r of [10, 6]) { ctx.beginPath(); ctx.arc(px + pw - 64, py + 34, r, Math.PI * 1.25, Math.PI * 1.75); ctx.stroke(); }
+    ctx.beginPath(); ctx.arc(px + pw - 64, py + 33, 1.8, 0, 7); ctx.fill();
+    rr(ctx, px + pw - 50, py + 24, 26, 13, 4); setStroke(ctx, 'rgba(255,255,255,0.9)', 1.5); ctx.stroke();
+    rr(ctx, px + pw - 48, py + 26, 17, 9, 2.5); ctx.fillStyle = '#fff'; ctx.fill();
+    // 다이내믹 아일랜드
+    rr(ctx, px + pw / 2 - 52, py + 14, 104, 31, 16);
+    ctx.fillStyle = '#05070B';
+    ctx.fill();
+
+    // 앱 아이콘 (실제 앱 로고 대신 깔끔한 기본 아이콘)
+    const appIcon = (x, y, kind) => {
+        const s = 34;
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,0.18)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2;
+        rr(ctx, x, y, s, s, 9);
+        const ig = ctx.createLinearGradient(x, y, x, y + s);
+        if (kind === 'chat') { ig.addColorStop(0, '#6C7BF5'); ig.addColorStop(1, '#4F5DDD'); }
+        else { ig.addColorStop(0, '#3D95F5'); ig.addColorStop(1, '#1F6FD8'); }
+        ctx.fillStyle = ig;
         ctx.fill();
-        ctx.font = '24px NSKB';
-        ctx.fillStyle = '#fff';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(String(n), x, y + 1);
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'alphabetic';
+        ctx.restore();
+        ctx.fillStyle = '#ffffff';
+        if (kind === 'chat') {
+            // 말풍선 + 점 세 개
+            rr(ctx, x + 7, y + 8.5, 20, 14.5, 7); ctx.fill();
+            ctx.beginPath(); ctx.moveTo(x + 11, y + 21); ctx.lineTo(x + 9.5, y + 26.5); ctx.lineTo(x + 16, y + 22.5); ctx.closePath(); ctx.fill();
+            ctx.fillStyle = '#5463E6';
+            for (const dx of [12.3, 17, 21.7]) { ctx.beginPath(); ctx.arc(x + dx, y + 15.8, 1.7, 0, 7); ctx.fill(); }
+        } else {
+            // 은행 건물 (지붕 + 기둥 3개 + 바닥)
+            ctx.beginPath(); ctx.moveTo(x + 7, y + 13.5); ctx.lineTo(x + 17, y + 7); ctx.lineTo(x + 27, y + 13.5); ctx.closePath(); ctx.fill();
+            for (const dx of [9.5, 15.5, 21.5]) { rr(ctx, x + dx, y + 15.5, 3, 9, 1); ctx.fill(); }
+            rr(ctx, x + 7, y + 26, 20, 3, 1.5); ctx.fill();
+        }
     };
-    for (const [n, x, y] of marks) num(n, x, y);
+    const label = (x, y, t) => {
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,0.25)'; ctx.shadowBlur = 4;
+        ctx.font = '16px NSKB'; ctx.fillStyle = '#ffffff'; ctx.fillText(t, x + 42, y + 23);
+        ctx.restore();
+    };
+    const avatar = (x, y, r, c1, c2, initial) => {
+        const ag = ctx.createLinearGradient(x - r, y - r, x + r, y + r);
+        ag.addColorStop(0, c1); ag.addColorStop(1, c2);
+        ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = ag; ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.font = `${Math.round(r)}px NSKB`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(initial, x, y + 1); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    };
 
-    // 오른쪽 설명
-    const tx = 620;
-    ctx.fillStyle = '#2F7FE0';
-    ctx.font = '22px NSKB';
-    ctx.fillText('SODDU SHOP 입금 안내', tx, 120);
-    ctx.fillStyle = '#1B2B44';
-    ctx.font = '54px NSKB';
-    ctx.fillText('이중창 예시', tx, 186);
-    ctx.fillStyle = '#5B6B82';
-    ctx.font = '23px NSK';
-    ctx.fillText('보내기 버튼을 누르기 전 화면이에요.', tx, 232);
+    // 뒤쪽 카드: 디스코드 대화 (밝은 테마)
+    const ax = px + 16, ay = py + 176, aw = 196, ah = 452;
+    appIcon(ax, ay - 46, 'chat');
+    label(ax, ay - 46, '디스코드');
+    ctx.save();
+    ctx.shadowColor = 'rgba(10,25,55,0.3)'; ctx.shadowBlur = 26; ctx.shadowOffsetY = 8;
+    rr(ctx, ax, ay, aw, ah, 30);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.restore();
+    ctx.save();
+    rr(ctx, ax, ay, aw, ah, 30);
+    ctx.clip();
+    // 상단 바
+    ctx.fillStyle = '#F7F7F9'; ctx.fillRect(ax, ay, aw, 52);
+    ctx.strokeStyle = '#4B5262'; ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.moveTo(ax + 22, ay + 20); ctx.lineTo(ax + 16, ay + 27); ctx.lineTo(ax + 22, ay + 34); ctx.stroke();
+    ctx.font = '15px NSKB'; ctx.fillStyle = '#80848E'; ctx.fillText('#', ax + 32, ay + 32);
+    ctx.fillStyle = '#2E3338'; ctx.fillText('구매-티켓', ax + 45, ay + 32);
+    ctx.fillStyle = '#E3E5E8'; ctx.fillRect(ax, ay + 52, aw, 1);
+    // 메시지
+    const msg = (y, name, color, av, lines, time) => {
+        avatar(ax + 26, y + 12, 13, av[0], av[1], name.slice(0, 1));
+        ctx.font = '13px NSKB'; ctx.fillStyle = color; ctx.fillText(name, ax + 46, y + 9);
+        const nw = ctx.measureText(name).width;
+        ctx.font = '10px NSK'; ctx.fillStyle = '#9A9FA8'; ctx.fillText(time, ax + 50 + nw, y + 9);
+        lines.forEach((l, i) => { ctx.font = '14px NSK'; ctx.fillStyle = '#2E3338'; ctx.fillText(l, ax + 46, y + 31 + i * 21); });
+    };
+    msg(ay + 74, '판매자', '#C0478A', ['#F7A6C9', '#D9669B'], ['입금 후', '이중창 인증', '부탁해요'], '오후 2:41');
+    msg(ay + 178, '구매자', '#4F5DD8', ['#A9B6FF', '#6C7BF5'], ['입금했어요', '이중창 인증', '보내요'], '오후 2:43');
+    // 입력창
+    ctx.fillStyle = '#F2F3F5';
+    rr(ctx, ax + 12, ay + ah - 54, aw - 24, 38, 19); ctx.fill();
+    ctx.beginPath(); ctx.arc(ax + 31, ay + ah - 35, 11, 0, 7); ctx.fillStyle = '#E3E5E8'; ctx.fill();
+    ctx.strokeStyle = '#6D7380'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(ax + 31, ay + ah - 41); ctx.lineTo(ax + 31, ay + ah - 29); ctx.moveTo(ax + 25, ay + ah - 35); ctx.lineTo(ax + 37, ay + ah - 35); ctx.stroke();
+    ctx.font = '12px NSK'; ctx.fillStyle = '#9A9FA8'; ctx.fillText('#구매-티켓에 메시지', ax + 48, ay + ah - 31);
+    ctx.restore();
+
+    // 앞쪽 카드: 은행 앱 송금 완료 (오른쪽이 화면 밖으로 살짝 나가요)
+    const bx = px + 148, by = py + 150, bw = 214, bh = 504;
+    appIcon(bx, by - 46, 'bank');
+    label(bx, by - 46, '은행 앱');
+    ctx.save();
+    ctx.shadowColor = 'rgba(10,25,55,0.34)'; ctx.shadowBlur = 32; ctx.shadowOffsetY = 10;
+    rr(ctx, bx, by, bw, bh, 30);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = '#4B5262'; ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.moveTo(bx + 24, by + 22); ctx.lineTo(bx + 18, by + 29); ctx.lineTo(bx + 24, by + 36); ctx.stroke();
+    const cx = bx + 92;
+    const cg = ctx.createLinearGradient(cx, by + 118, cx, by + 182);
+    cg.addColorStop(0, '#4A9BF7'); cg.addColorStop(1, '#2672E0');
+    ctx.beginPath(); ctx.arc(cx, by + 150, 31, 0, 7); ctx.fillStyle = cg; ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 6.5;
+    ctx.beginPath(); ctx.moveTo(cx - 13, by + 151); ctx.lineTo(cx - 3, by + 161); ctx.lineTo(cx + 15, by + 140); ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#191F28';
+    const f1 = fit(ctx, `${clip(info.holder, 10)}님에게`, 'NSKB', 19, 13, 150);
+    ctx.font = `${f1.size}px NSKB`; ctx.fillText(f1.text, cx, by + 226);
+    const f2 = fit(ctx, `${amt}을`, 'NSKB', 19, 13, 150);
+    ctx.font = `${f2.size}px NSKB`; ctx.fillText(f2.text, cx, by + 253);
+    ctx.font = '19px NSKB'; ctx.fillText('보냈어요', cx, by + 280);
+    rr(ctx, cx - 44, by + 298, 88, 28, 9); ctx.fillStyle = '#F2F4F6'; ctx.fill();
+    ctx.font = '12.5px NSK'; ctx.fillStyle = '#6B7684'; ctx.fillText('메모 남기기', cx, by + 317);
+    rr(ctx, bx + 14, by + bh - 82, 156, 46, 13); ctx.fillStyle = '#3182F6'; ctx.fill();
+    ctx.font = '15px NSKB'; ctx.fillStyle = '#fff'; ctx.fillText('확인', cx, by + bh - 53);
+    ctx.font = '11px NSK'; ctx.fillStyle = '#8B95A1'; ctx.fillText('수수료 0원', cx, by + bh - 18);
+    ctx.textAlign = 'left';
+
+    // 홈 인디케이터
+    rr(ctx, px + pw / 2 - 66, py + ph - 14, 132, 5, 3);
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fill();
+    ctx.restore(); // 폰 화면 clip 끝
+
+    const num = (n, x, y, r = 17) => {
+        ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = '#2F7FE0'; ctx.fill();
+        ctx.font = `${Math.round(r * 1.05)}px NSKB`; ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(String(n), x, y + 1); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    };
+
+    // ----- 오른쪽 설명 -----
+    const tx = 480;
+    ctx.fillStyle = '#1B2B44'; ctx.font = '56px NSKB';
+    ctx.fillText('이중창 인증', tx, 140);
+    ctx.fillStyle = '#5B6B82'; ctx.font = '23px NSK';
+    ctx.fillText('송금을 마친 뒤 앱 전환 화면에서', tx, 190);
+    ctx.fillText('디스코드와 은행 앱을 함께 캡처해 주세요.', tx, 222);
 
     const steps = [
-        [1, '받는 분 이름 확인', `${clip(info.holder, 12)} 님이 맞는지 꼭 확인해 주세요.`],
-        [2, '금액 확인', amount ? `${won(amount)}이 맞는지 확인해 주세요.` : '안내받은 금액과 같은지 확인해 주세요.'],
-        [3, '이 화면 캡처해서 보내기', '보내기 전에 캡처해서 판매자에게 먼저 보내요.'],
+        [1, '앱 아이콘 두 개가 보이게', '디스코드와 은행 앱 아이콘이 모두 보여야 해요.'],
+        [2, '대화 내용이 보이게', '판매자와 나눈 디스코드 대화가 보여야 해요.'],
+        [3, '송금 내용이 보이게', '받는 분 이름과 금액이 보이는 완료 화면이에요.'],
     ];
     steps.forEach(([n, t, d], i) => {
-        const y = 320 + i * 120;
-        rr(ctx, tx - 10, y - 46, 520, 100, 24);
-        ctx.fillStyle = 'rgba(255,255,255,0.75)';
-        ctx.fill();
-        num(n, tx + 34, y + 4);
-        ctx.fillStyle = '#1B2B44';
-        ctx.font = '26px NSKB';
-        ctx.fillText(t, tx + 76, y - 2);
-        const fd = fit(ctx, d, 'NSK', 20, 15, 420);
-        ctx.font = `${fd.size}px NSK`;
-        ctx.fillStyle = '#5B6B82';
-        ctx.fillText(fd.text, tx + 76, y + 32);
+        const y = 300 + i * 112;
+        rr(ctx, tx - 8, y - 46, 660, 96, 24);
+        ctx.fillStyle = 'rgba(255,255,255,0.88)'; ctx.fill();
+        num(n, tx + 34, y + 2, 21);
+        ctx.fillStyle = '#1B2B44'; ctx.font = '26px NSKB'; ctx.fillText(t, tx + 74, y - 3);
+        ctx.font = '19px NSK'; ctx.fillStyle = '#5B6B82'; ctx.fillText(d, tx + 74, y + 30);
     });
-    ctx.fillStyle = '#8AA3C2';
-    ctx.font = '18px NSK';
-    ctx.fillText('은행 앱마다 화면 모양은 조금씩 달라요.', tx, 700);
+    rr(ctx, tx - 8, 640, 660, 64, 20);
+    ctx.fillStyle = 'rgba(47,127,224,0.1)'; ctx.fill();
+    ctx.font = '20px NSKB'; ctx.fillStyle = '#1E63B8';
+    ctx.fillText('대리 입금(3자 입금)을 막기 위한 확인이에요.', tx + 18, 680);
     return c.toBuffer('image/png');
 }
 
@@ -260,7 +326,7 @@ async function handle(interaction, { canUse }) {
                     type: 17,
                     accent_color: ACCENT,
                     components: [
-                        { type: 10, content: '### 이중창 예시\n보내기 버튼을 누르기 **전** 화면을 캡처해서 판매자에게 먼저 보내 주세요.' },
+                        { type: 10, content: '### 이중창 인증 예시\n송금을 마친 뒤 화면 아래에서 위로 쓸어 올려 **앱 전환 화면**을 열고, 디스코드와 은행 앱이 함께 보이게 캡처해 주세요.\n-# 앱 아이콘 두 개 · 디스코드 대화 · 송금 완료 내용이 모두 보여야 해요.' },
                         { type: 12, items: [{ media: { url: 'attachment://example.png' } }] },
                     ],
                 }],
@@ -311,7 +377,7 @@ async function handle(interaction, { canUse }) {
             input('account', '계좌번호', TextInputStyle.Short, info && info.account, '예) 3333-01-2345678', 30),
             input('holder', '예금주', TextInputStyle.Short, info && info.holder, '예) 홍길동', 20),
             input('nameRule', '입금자명 안내 (선택)', TextInputStyle.Short, info && info.nameRule, '예) 디스코드 닉네임으로 입금해 주세요', 40, false),
-            input('note', '추가 안내 (줄마다 한 문장)', TextInputStyle.Paragraph, (info && info.note) || DEFAULT_NOTE, null, 500, false)
+            input('note', '추가 안내 (줄마다 한 문장)', TextInputStyle.Paragraph, info ? noteOf(info) : DEFAULT_NOTE, null, 500, false)
         );
         await interaction.showModal(modal);
         return true;
