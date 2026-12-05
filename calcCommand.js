@@ -58,9 +58,22 @@ async function handle(interaction, { roleId, isAdmin, getGuildIconBuf, color }) 
     const rate = interaction.options.getNumber('만원당', true);
     const amountIn = interaction.options.getNumber(isPrice ? '로벅스' : '금액', true);
     const priv = interaction.options.getBoolean('나만보기') === true;
-    await interaction.deferReply(priv ? { flags: MessageFlags.Ephemeral } : {});
-
     const result = isPrice ? Math.ceil(((amountIn / rate) * 10000) / 100) * 100 : Math.floor((amountIn / 10000) * rate);
+
+    // 보통 1초 안에 끝나서 "생각 중..." 없이 바로 카드가 떠요. 혹시 2초 넘게 걸리면 그때만 기다림 표시를 해요.
+    let deferP = null;
+    const slow = setTimeout(() => {
+        deferP = interaction.deferReply(priv ? { flags: MessageFlags.Ephemeral } : {}).catch(() => {});
+    }, 2000);
+    const send = async (payload) => {
+        clearTimeout(slow);
+        if (deferP) {
+            await deferP;
+            return interaction.editReply(payload);
+        }
+        return interaction.reply({ ...payload, flags: (payload.flags || 0) | (priv ? MessageFlags.Ephemeral : 0) });
+    };
+
     try {
         const buf = await renderCalcCard({
             mode: isPrice ? 'price' : 'robux',
@@ -68,9 +81,15 @@ async function handle(interaction, { roleId, isAdmin, getGuildIconBuf, color }) 
             amountIn,
             result,
             guildName: home ? home.name : 'SODDU SHOP',
-            guildIconBuf: await getGuildIconBuf(home),
+            guildIconBuf: await iconOf(home, getGuildIconBuf),
         });
-        await interaction.editReply({ files: [new AttachmentBuilder(buf, { name: 'calc.png' })] });
+        // 서버의 다른 카드들과 같은 컴포넌트 V2 이미지 카드
+        await send({
+            flags: MessageFlags.IsComponentsV2,
+            components: [{ type: 17, accent_color: 0x7cc4ff, components: [{ type: 12, items: [{ media: { url: 'attachment://calc.png' } }] }] }],
+            files: [new AttachmentBuilder(buf, { name: 'calc.png' })],
+            allowedMentions: { parse: [] },
+        });
         return true;
     } catch (e) {
         console.error('[계산기] 카드 생성 실패, 임베드로 대체:', e.message);
@@ -82,8 +101,19 @@ async function handle(interaction, { roleId, isAdmin, getGuildIconBuf, color }) 
                 ? `## 로벅스 가격 결과\n**만 원당 로벅스 가격 : \`${rate.toLocaleString()}\`\n구매할 로벅스 수량 : \`${amountIn.toLocaleString()}\`**\n\n**계산된 로벅스 가격 = \`${result.toLocaleString()}\`원**`
                 : `## 지급 로벅스 결과\n**만 원당 로벅스 가격 : \`${rate.toLocaleString()}\`\n보낼 금액 : \`${amountIn.toLocaleString()}\`원**\n\n**계산된 로벅스 수량 = \`${result.toLocaleString()}\` R$**`
         );
-    await interaction.editReply({ embeds: [embed] }).catch(() => {});
+    await send({ embeds: [embed] }).catch(() => {});
     return true;
+}
+
+// 서버 아이콘은 30분 동안 기억해 둬요 (매번 받아오면 느려져요)
+const iconCache = new Map();
+async function iconOf(guild, getGuildIconBuf) {
+    if (!guild) return null;
+    const c = iconCache.get(guild.id);
+    if (c && c.exp > Date.now() && c.hash === guild.icon) return c.buf;
+    const buf = await getGuildIconBuf(guild);
+    iconCache.set(guild.id, { buf, hash: guild.icon, exp: Date.now() + 30 * 60 * 1000 });
+    return buf;
 }
 
 module.exports = { commands, handle };
