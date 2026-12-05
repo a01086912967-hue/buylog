@@ -656,13 +656,15 @@ const fmtT = (ts) => (ts ? new Date(ts).toLocaleString('ko-KR', { timeZone: 'Asi
 const fmtD = (ts) => (ts ? new Date(ts).toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric' }) : '-');
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const SK = (rows = 5, title = false) => `<div class="skw">${title ? '<div class="sk skl t"></div>' : ''}${Array.from({ length: rows }, (_, i) => `<div class="sk skl" style="width:${96 - ((i * 13) % 34)}%"></div>`).join('')}</div>`;
-const cnt = (n, suf = '') => `<span data-count="${Number(n) || 0}" data-suf="${esc(suf)}">${reduce ? fmtN(n) + esc(suf) : '0' + esc(suf)}</span>`;
+// 큰 숫자는 "302만"처럼 줄여서 보여줘요
+const fmtMan = (n) => (n >= 10000 ? `${(n / 10000).toFixed(n < 1e6 ? 1 : 0).replace(/\.0$/, '')}만` : fmtN(n));
+const cnt = (n, suf = '', man = false) => `<span data-count="${Number(n) || 0}" data-suf="${esc(suf)}"${man ? ' data-fmt="man"' : ''}>${reduce ? (man ? fmtMan(n) : fmtN(n)) + esc(suf) : '0' + esc(suf)}</span>`;
 function countUp(root = document) {
   if (reduce) return;
   root.querySelectorAll('[data-count]').forEach((el) => {
-    const to = +el.dataset.count, suf = el.dataset.suf || '', t0 = performance.now(), dur = 900;
+    const to = +el.dataset.count, suf = el.dataset.suf || '', t0 = performance.now(), dur = 900, f = el.dataset.fmt === 'man' ? fmtMan : fmtN;
     el.removeAttribute('data-count');
-    const step = (t) => { const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3); el.textContent = fmtN(Math.round(to * e)) + suf; if (k < 1) requestAnimationFrame(step); };
+    const step = (t) => { const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3); el.textContent = f(Math.round(to * e)) + suf; if (k < 1) requestAnimationFrame(step); };
     requestAnimationFrame(step);
   });
 }
@@ -855,7 +857,7 @@ function renderMain() {
 function renderLanding(app) {
   const l = L(), sc = state.showcase;
   const g = sc && sc.guild, st = sc && sc.stats;
-  const tile = (icon, label, v, suf) => `<div class="stile"><div class="sic">${ic(icon, 22)}</div><div><div class="sv">${st ? cnt(v, suf) : '<span class="sk" style="display:inline-block;width:80px;height:30px"></span>'}</div><div class="sl">${label}</div></div></div>`;
+  const tile = (icon, label, v, suf, man) => `<div class="stile"><div class="sic">${ic(icon, 22)}</div><div><div class="sv">${st ? cnt(v, suf, man) : '<span class="sk" style="display:inline-block;width:80px;height:30px"></span>'}</div><div class="sl">${label}</div></div></div>`;
   app.innerHTML = `<section class="shero">
       <div class="sbadge"><i class="online on"></i> 지금 운영 중</div>
       <div class="sname">${g && g.icon ? `<img src="${esc(g.icon)}" alt="">` : logo()}<h1>${esc((g && g.name) || 'SODDU SHOP')}</h1></div>
@@ -866,7 +868,7 @@ function renderLanding(app) {
       ${tile('users', '서버 멤버', st && st.members, '명')}
       ${tile('receipt', '누적 거래', st && st.purchases, '건')}
       ${tile('user', '구매자', st && st.buyers, '명')}
-      ${tile('chart', '누적 로벅스', st && st.robux, ' R$')}
+      ${tile('chart', '누적 판매 로벅스', st && st.robux, ' R$', true)}
       ${tile('ticket', '최근 7일 거래', st && st.week, '건')}
     </section>
     <section class="rvsec">
