@@ -25,6 +25,7 @@ const { resolveGrade } = require('./roles');
 const apply = require('./apply');
 const inquiry = require('./inquiry');
 const mailer = require('./mailer');
+const { REVIEW_CHANNEL_ID } = require('./reviewReminder');
 
 const oauthStates = new Map(); // state -> { mode, accountId, exp }
 const PUBLIC_DIR = __dirname; // 아이콘 파일들은 저장소 맨 위에 있어요 (STATIC 목록에 있는 파일만 보여줘요)
@@ -273,6 +274,71 @@ function accountView(a) {
         isAdmin: isAdmin(a),
     };
 }
+// ---------- 첫 화면: 서버 자랑 (누구나 볼 수 있어요, 1분마다 새로 계산) ----------
+let showcaseCache = { ts: 0, data: null };
+const maskName = (n) => {
+    const s = [...String(n || '').trim()];
+    if (!s.length) return '구매자';
+    return s.length <= 2 ? `${s[0]}*` : `${s.slice(0, 2).join('')}${'*'.repeat(Math.min(3, s.length - 2))}`;
+};
+const cleanReview = (t) =>
+    String(t || '')
+        .replace(/<a?:\w+:\d+>/g, '')
+        .replace(/<[@#][!&]?\d+>/g, '')
+        .replace(/https?:\/\/\S+/g, '')
+        .replace(/[*_~`|>]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 220);
+async function showcase() {
+    if (showcaseCache.data && Date.now() - showcaseCache.ts < 60 * 1000) return showcaseCache.data;
+    if (!client) return { guild: null, stats: null, reviews: [] };
+    const ch = client.channels.cache.get(REVIEW_CHANNEL_ID) || (await client.channels.fetch(REVIEW_CHANNEL_ID).catch(() => null));
+    const guild = (ch && ch.guild) || [...client.guilds.cache.values()].sort((a, b) => b.memberCount - a.memberCount)[0] || null;
+    let stats = null;
+    if (guild) {
+        const all = store.getPurchases(guild.id, { limit: 1e9 });
+        const week = Date.now() - 7 * 24 * 60 * 60 * 1000;
+        stats = {
+            members: guild.memberCount || 0,
+            purchases: all.length,
+            buyers: new Set(all.map((x) => x.buyerId)).size,
+            robux: all.reduce((n, x) => n + (x.robux || 0), 0),
+            week: all.filter((x) => x.ts >= week).length,
+        };
+    }
+    let reviews = [];
+    if (ch && ch.messages) {
+        const msgs = await ch.messages.fetch({ limit: 60 }).catch(() => null);
+        if (msgs) {
+            for (const m of msgs.values()) {
+                if (m.author.bot) continue;
+                const text = cleanReview(m.content);
+                const img = [...m.attachments.values()].find((a) => (a.contentType || '').startsWith('image/'));
+                if (text.length < 2 && !img) continue;
+                const member = m.member || (guild && guild.members.cache.get(m.author.id));
+                reviews.push({
+                    id: m.id,
+                    name: maskName(member ? member.displayName : m.author.globalName || m.author.username),
+                    avatar: m.author.displayAvatarURL({ extension: 'png', size: 64 }),
+                    text,
+                    image: img ? img.url : null,
+                    ts: m.createdTimestamp,
+                });
+                if (reviews.length >= 24) break;
+            }
+        }
+    }
+    const data = {
+        guild: guild ? { name: guild.name, icon: guild.iconURL({ extension: 'png', size: 256 }) } : null,
+        stats,
+        reviews,
+        reviewUrl: guild ? `https://discord.com/channels/${guild.id}/${REVIEW_CHANNEL_ID}` : null,
+    };
+    showcaseCache = { ts: Date.now(), data };
+    return data;
+}
+
 const findAccountByEmail = (email) => store.allAccounts().find((a) => a.email && a.email === email) || null;
 function pwProblem(password, username) {
     if (password.length < 8 || password.length > 100) return '비밀번호는 8자 이상이어야 해요.';
@@ -833,6 +899,14 @@ async function handle(req, res) {
             discordLogin: !!process.env.DISCORD_CLIENT_SECRET,
             links,
         });
+    }
+    if (p === '/api/public/showcase' && req.method === 'GET') {
+        try {
+            return send(res, 200, await showcase());
+        } catch (e) {
+            console.error('[첫 화면] 서버 정보 오류:', e.message);
+            return send(res, 200, { guild: null, stats: null, reviews: [] });
+        }
     }
     if (p.startsWith('/api/auth/')) return handleAuth(req, res, p);
 
