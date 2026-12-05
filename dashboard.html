@@ -543,6 +543,9 @@ input[type=email] { width: 100%; padding: 12px 14px; border-radius: 14px; border
 input[type=email]:disabled { background: var(--soft3); color: var(--muted); }
 @keyframes stepin { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
 @keyframes stepback { from { opacity: 0; transform: translateX(-24px); } to { opacity: 1; transform: none; } }
+.rimg { display: none; margin: -4px 0 12px; border-radius: 16px; background: var(--soft3); padding: 8px; animation: rise .4s var(--soft-e) both; }
+.rimg.show { display: block; } .rimg img { display: block; max-width: 100%; max-height: 220px; border-radius: 12px; margin: 0 auto; }
+.rimg span { display: none; font-size: 13px; padding: 10px; } .rimg.bad img { display: none; } .rimg.bad span { display: block; }
 @keyframes shimmer { to { transform: translateX(100%); } }
 @keyframes rowin { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @keyframes fadeout { to { opacity: 0; } }
@@ -1385,11 +1388,25 @@ function pgAuto(main) {
       <button data-act="list-up" data-s="com" data-base="responders" data-i="${i}">${ic('up', 16)}</button><button data-act="list-down" data-s="com" data-base="responders" data-i="${i}">${ic('down', 16)}</button><button data-act="list-del" data-s="com" data-base="responders" data-i="${i}">${ic('x', 16)}</button></div></div>
       <div class="cols"><div>${f.toggle('사용', '끄면 응답하지 않아요.', `responders.${i}.enabled`)}${f.text('명령어 / 글', `responders.${i}.trigger`, { max: 100, ph: '!규칙' })}
         ${f.select('일치 방식', `responders.${i}.match`, [['exact', '똑같이 쓸 때'], ['startsWith', '이 글로 시작할 때'], ['contains', '이 글이 들어 있을 때']])}</div>
-      <div>${f.area('봇이 보낼 답변', `responders.${i}.response`, { max: 2000 })}</div></div>
+      <div>${f.area('봇이 보낼 답변', `responders.${i}.response`, { max: 2000, hint: '사진만 보내고 싶으면 비워 둬도 돼요.' })}
+        ${f.text('사진 주소 (선택)', `responders.${i}.image`, { type: 'url', ph: 'https://i.imgur.com/....png', hint: '이미지 링크를 넣으면 답변에 사진이 같이 나가요. 디스코드에 올린 사진 링크는 하루쯤 지나면 만료돼서 안 보일 수 있어요. imgur 같은 사이트에 올린 링크를 써 주세요.' })}
+        <div class="rimg ${r.image ? 'show' : ''}" id="rimg-${i}">${r.image ? `<img src="${esc(r.image)}" alt="" referrerpolicy="no-referrer">` : ''}<span class="muted">사진을 불러올 수 없어요. 주소를 확인해 주세요.</span></div></div></div>
       <div class="cols"><div>${f.toggle('임베드로 보내기', '꾸민 상자 형태로 보내요.', `responders.${i}.embed`)}${f.color('임베드 색', `responders.${i}.color`)}</div>
       <div>${f.toggle('답장으로 보내기', '쓴 글에 답장하는 형태로 보내요.', `responders.${i}.reply`)}${f.toggle('쓴 글 지우기', '답변을 보내고 쓴 글은 지워요. (봇에 메시지 관리 권한 필요)', `responders.${i}.deleteTrigger`)}</div></div></div>`).join('')
       : '<div class="card empty">아직 자동응답이 없어요. "자동응답 추가"를 눌러 만들어 보세요.<br>예) 명령어 <b>!규칙</b> → 서버 규칙 안내</div>'}</div>`;
 }
+
+document.addEventListener('input', (e) => {
+  const m = e.target.dataset && /^responders\.(\d+)\.image$/.exec(e.target.dataset.p || ''); if (!m) return;
+  const box = $('#rimg-' + m[1]); if (!box) return;
+  const v = e.target.value.trim(), ok = /^https?:\/\/\S{3,}$/.test(v);
+  box.classList.toggle('show', ok); box.classList.remove('bad');
+  let img = box.querySelector('img');
+  if (!ok) { if (img) img.remove(); return; }
+  if (!img) { img = document.createElement('img'); img.referrerPolicy = 'no-referrer'; box.prepend(img); }
+  img.onerror = () => box.classList.add('bad'); img.onload = () => box.classList.remove('bad'); img.src = v;
+});
+document.addEventListener('error', (e) => { const b = e.target.closest && e.target.closest('.rimg'); if (b) b.classList.add('bad'); }, true);
 
 // ---------- 진행자 신청 ----------
 const CATS = { robux: '로벅스', ingame: '인게임 상품', etc: '기타' };
