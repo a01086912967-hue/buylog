@@ -310,6 +310,14 @@ async function showcase() {
             await guild.members.fetch().catch(() => null);
         }
         const role = guild.roles.cache.get(BUYER_ROLE_ID);
+        // 실시간 거래 알림용 최근 거래 (이름은 가리고, 금액은 안 보여줘요)
+        var recent = all.slice(0, 12).map((x) => {
+            const m = guild.members.cache.get(x.buyerId);
+            const u = client.users.cache.get(x.buyerId);
+            const nm = m ? m.displayName : u ? u.globalName || u.username : '';
+            const what = x.kind === 'robux' && x.robux ? `${Number(x.robux).toLocaleString('ko-KR')} R$` : String(x.item || '상품').slice(0, 18);
+            return { name: maskName(nm), avatar: u ? u.displayAvatarURL({ extension: 'png', size: 64 }) : null, what, kind: x.kind, ts: x.ts };
+        });
         stats = {
             members: guild.memberCount || 0,
             purchases: all.length + LEGACY.purchases,
@@ -343,6 +351,7 @@ async function showcase() {
     const data = {
         guild: guild ? { name: guild.name, icon: guild.iconURL({ extension: 'png', size: 256 }) } : null,
         stats,
+        recent: typeof recent !== 'undefined' ? recent : [],
         reviews,
         reviewUrl: guild ? `https://discord.com/channels/${guild.id}/${REVIEW_CHANNEL_ID}` : null,
     };
