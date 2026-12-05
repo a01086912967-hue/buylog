@@ -621,6 +621,11 @@ input[type=email]:disabled { background: var(--soft3); color: var(--muted); }
 @keyframes splbar { 0% { transform: translateX(-110%); } 100% { transform: translateX(260%); } }
 .snow { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 4; }
 .slrsec { margin-top: 44px; }
+.gbox { border-radius: 14px; padding: 14px 16px; border: 1.5px solid var(--line); }
+.gbox b { font-size: 16px; } .gbox p { margin: 6px 0 0; }
+.gbox.ok { background: rgba(34,197,94,.1); border-color: rgba(34,197,94,.45); } .gbox.ok > b { color: #16a34a; }
+.gbox.wait { background: rgba(245,158,11,.1); border-color: rgba(245,158,11,.45); } .gbox.wait > b { color: #d97706; }
+.gbox.bad { background: rgba(239,68,68,.08); border-color: rgba(239,68,68,.4); } .gbox.bad > b { color: #dc2626; }
 .slrgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
 .slr { border: 0; background: var(--card); border-radius: 26px; padding: 22px 16px; text-align: center; cursor: pointer; box-shadow: 0 6px 20px rgba(27,43,68,.05); transition: transform .5s var(--spring), box-shadow .3s; color: inherit; font: inherit; }
 .slr:hover { transform: translateY(-4px); box-shadow: 0 14px 30px rgba(47,127,224,.14); } .slr:active { transform: scale(.97); }
@@ -814,13 +819,14 @@ window.addEventListener('beforeunload', (e) => { if (state.dirty) { e.preventDef
 function route() {
   closeOv();
   if (typeof sup !== 'undefined' && sup.ctx === 'admin') { sup.cur = null; sup.root = null; sup.ctx = null; }
-  const h = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  const h = location.hash.split('?')[0].replace(/^#\/?/, '').split('/').filter(Boolean);
   state.gid = null; state.pid = null; state.page = 'home';
   if (h[0] === 'account') state.page = 'account';
   else if (h[0] === 'me') state.page = 'me';
   else if (h[0] === 'notifications') state.page = 'notifications';
   else if (h[0] === 'seller' && /^\d{2,25}$/.test(h[1] || '')) { state.page = 'seller'; state.sellerId = h[1]; }
   else if (h[0] === 'sellers') state.page = 'sellers';
+  else if (h[0] === 'group') state.page = 'group';
   else if (h[0] === 'apply') state.page = 'apply';
   else if (h[0] === 'support') { state.page = 'home'; state.wantWid = h[1] || 'home'; }
   else if (h[0] === 'admin' && h[1] === 'support') { state.page = 'admin-support'; state.supId = h[2] || null; }
@@ -865,7 +871,7 @@ const L = () => (state.pub && state.pub.links) || {};
 function renderTop() {
   const me = state.me, l = L();
   const links = me ? `<a class="opt" ${ext(l.supportUrl)}>공식 디스코드 서버</a><a class="opt" href="#" data-act="wopen">문의하기</a>`
-    : `<a class="opt" href="#/sellers" data-go="#/sellers">판매자 소개</a><a class="opt" href="#" data-act="wopen">문의하기</a><button class="tbtn ghost" data-act="open-dash">대시보드 열기</button><a class="tbtn" ${ext(l.supportUrl)}>운영 서버로 이동</a>`;
+    : `<a class="opt" href="#/sellers" data-go="#/sellers">판매자 소개</a><a class="opt" href="#/group" data-go="#/group">그룹 14일 확인</a><a class="opt" href="#" data-act="wopen">문의하기</a><button class="tbtn ghost" data-act="open-dash">대시보드 열기</button><a class="tbtn" ${ext(l.supportUrl)}>운영 서버로 이동</a>`;
   $('#top').innerHTML = `<header class="top"><div class="brand" data-go="#/">${logo()}SODDU SHOP <small>대시보드</small></div>
     <div class="toplinks">${THEME_BTN}${links}${me ? `<span class="who">${me.avatar ? `<img src="${esc(me.avatar)}" alt="">` : ''}<span>${esc(me.name)}</span></span><button data-go="#/account">내 계정</button><button data-act="logout">로그아웃</button>` : ''}</div></header>`;
 }
@@ -876,7 +882,7 @@ function render() {
   if (!state.me) {
     $('#bar').innerHTML = ''; $('#bar').dataset.state = '';
     if (state.page.startsWith('doc-')) { app.innerHTML = `<main id="main" class="enter" style="max-width:860px;margin:10px auto 0"></main>${footerHtml()}`; pgDoc($('#main')); return; }
-    if (state.page === 'seller' || state.page === 'sellers') { stopSnow(); app.innerHTML = `<main id="main" class="enter" style="max-width:1000px;margin:10px auto 0"></main>${footerHtml()}`; (state.page === 'seller' ? pgSeller : pgSellers)($('#main')); return; }
+    if (state.page === 'seller' || state.page === 'sellers' || state.page === 'group') { stopSnow(); app.innerHTML = `<main id="main" class="enter" style="max-width:1000px;margin:10px auto 0"></main>${footerHtml()}`; ({ seller: pgSeller, sellers: pgSellers, group: pgGroup })[state.page]($('#main')); return; }
     if (state.page === 'admin-support') { state.auth = 'login'; state.afterLogin = location.hash; renderLanding(app); return; }
     if (state.page === 'apply') { state.auth = 'login'; state.afterLogin = '#/apply'; renderLanding(app); toast('진행자 신청은 로그인한 뒤에 할 수 있어요.'); return; }
     return renderLanding(app);
@@ -937,12 +943,12 @@ function renderMain() {
     clearTimeout(state._enterT); state._enterT = setTimeout(() => main.classList.remove('enter'), 900);
   }
   const p = state.page;
-  const needGuild = !['home', 'account', 'apply', 'support', 'me', 'notifications', 'seller', 'sellers'].includes(p) && !p.startsWith('admin-') && !p.startsWith('doc-');
+  const needGuild = !['home', 'account', 'apply', 'support', 'me', 'notifications', 'seller', 'sellers', 'group'].includes(p) && !p.startsWith('admin-') && !p.startsWith('doc-');
   const showBar = ['panel', 'tsettings', 'welcome', 'auto'].includes(p);
   if (needGuild && (!state.gid || !state.data)) { main.innerHTML = SK(6, true); $('#bar').innerHTML = ''; return; }
   renderBar();
   const fn = { home: pgHome, account: pgAccount, overview: pgOverview, tickets: pgTickets, tsettings: pgTSettings, panel: pgPanel, stats: pgStats, purchases: pgPurchases, users: pgUsers, welcome: pgWelcome, auto: pgAuto,
-    apply: pgApply, me: pgMe, notifications: pgNoti, seller: pgSeller, sellers: pgSellers, 'admin-support': pgAdminSupport, 'admin-applications': pgAdminApps, 'admin-logs': pgAdminLogs, 'admin-accounts': pgAdminAccounts, 'admin-site': pgAdminSite }[p] || (p.startsWith('doc-') ? pgDoc : null);
+    apply: pgApply, me: pgMe, notifications: pgNoti, seller: pgSeller, sellers: pgSellers, group: pgGroup, 'admin-support': pgAdminSupport, 'admin-applications': pgAdminApps, 'admin-logs': pgAdminLogs, 'admin-accounts': pgAdminAccounts, 'admin-site': pgAdminSite }[p] || (p.startsWith('doc-') ? pgDoc : null);
   if (!fn) { main.innerHTML = '<div class="empty">페이지를 찾을 수 없어요.</div>'; return; }
   if (p === 'panel' && !curPanel()) { location.hash = `#/g/${state.gid}/tickets`; return; }
   fn(main);
@@ -957,7 +963,7 @@ function renderLanding(app) {
       <div class="sbadge"><i class="online on"></i> 지금 운영 중</div>
       <div class="sname">${g && g.icon ? `<img src="${esc(g.icon)}" alt="">` : logo()}<h1>${esc((g && g.name) || 'SODDU SHOP')}</h1></div>
       <p class="lead">로벅스 · 인게임 아이템 거래를 빠르고 안전하게.<br>원하는 상품을 가장 편하게 만나는 곳.</p>
-      <div class="cta"><a class="btn big" ${ext(l.supportUrl)}>운영 서버로 이동</a><button class="btn big ghost" data-go="#/sellers">${ic('badge')}판매자 소개</button><button class="btn big ghost" data-act="wopen">${ic('chat')}문의하기</button></div>
+      <div class="cta"><a class="btn big" ${ext(l.supportUrl)}>운영 서버로 이동</a><button class="btn big ghost" data-go="#/sellers">${ic('badge')}판매자 소개</button><button class="btn big ghost" data-go="#/group">그룹 14일 확인</button><button class="btn big ghost" data-act="wopen">${ic('chat')}문의하기</button></div>
     </section>
     <section class="stiles">
       ${tile('users', '서버 멤버', st && st.members, '명')}
@@ -2339,6 +2345,49 @@ async function pgSeller(main) {
     <div class="cols gap"><div class="card"><h2>담당 분야</h2><div style="margin-top:14px;display:flex;flex-direction:column;gap:12px">${bar('robux')}${bar('ingame')}${bar('etc')}</div></div>
       <div class="card"><h2>최근 거래</h2><div style="margin-top:8px">${s.recent.length ? s.recent.map((r, i) => `<div class="rtx stg" ${stg(i)}><span class="tag">${KINDN[r.kind] || ''}</span><b>${esc(r.buyer)}</b>님 · ${esc(r.what)}<span class="muted" style="margin-left:auto">${fmtAgo(r.ts)}</span></div>`).join('') : '<div class="empty">아직 거래가 없어요.</div>'}</div></div></div>`;
   countUp(main);
+}
+
+// ---------- 그룹 가입 14일 확인 ----------
+const fmtJoin = (ts) => { const d = new Date(ts); return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+function pgGroup(main) {
+  main.innerHTML = `<button class="btn ghost sm" data-go="#/" style="margin-bottom:14px">${ic('back', 15)}처음으로</button>
+    <h1>그룹 가입 14일 확인</h1><p class="muted">그룹 지급은 그룹에 가입하고 14일이 지나야 받을 수 있어요. 로블록스 닉네임으로 확인해 보세요.</p>
+    <form class="card" id="gform" style="display:flex;gap:10px;align-items:center;margin-top:14px">
+      <input type="search" id="gname" placeholder="로블록스 닉네임 (@아이디)" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="20" style="flex:1;min-width:0">
+      <button class="btn" type="submit" id="gbtn">확인하기</button></form>
+    <div id="gres" class="gap"></div>`;
+  const q = new URLSearchParams(location.hash.split('?')[1] || '').get('name');
+  const form = $('#gform'), inp = $('#gname'), out = $('#gres'), btn = $('#gbtn');
+  const run = async () => {
+    const name = inp.value.trim().replace(/^@/, '');
+    if (!name) { inp.focus(); return; }
+    btn.disabled = true; out.innerHTML = `<div class="card">${SK(3, true)}</div>`;
+    let r;
+    try { const x = await fetch(`/api/public/group-check?name=${encodeURIComponent(name)}`, { credentials: 'same-origin' }); r = await x.json(); }
+    catch (_) { r = { status: 'error', error: '연결이 끊겼어요. 다시 시도해 주세요.' }; }
+    btn.disabled = false;
+    if (r.status !== 'ok') { out.innerHTML = `<div class="card empty">${esc(r.error || '확인하지 못했어요.')}</div>`; return; }
+    const u = r.user, g = r.group;
+    const head = `<div class="row" style="gap:14px;align-items:center"><img src="${esc(u.avatar || AVATAR)}" alt="" style="width:64px;height:64px;border-radius:50%;background:var(--bg2,#eee)"><div><b style="font-size:18px">${esc(u.displayName)}</b><div class="muted">@${esc(u.name)}</div></div></div>`;
+    let body;
+    if (r.inGroup === false) {
+      body = `<div class="gbox bad"><b>그룹에 가입되어 있지 않아요</b><p>먼저 <a ${ext(g.url)}>${esc(g.name)}</a> 그룹에 가입해 주세요. 가입한 날부터 ${r.waitDays}일 뒤에 받을 수 있어요.</p></div>`;
+    } else if (r.inGroup && r.joinedAt) {
+      const left = r.eligibleAt - Date.now();
+      const dl = Math.ceil(left / 86400000);
+      body = r.eligible
+        ? `<div class="gbox ok"><b>14일이 지났어요 · 지급 가능</b><p>가입한 지 <b>${fmtN(r.days)}일</b>째예요.</p></div>`
+        : `<div class="gbox wait"><b>아직 14일이 안 지났어요</b><p><b>${dl}일</b> 더 기다려야 해요. (${fmtJoin(r.eligibleAt)} 이후 가능)</p><div class="prog" style="margin-top:10px"><i style="width:${Math.min(100, Math.round((r.days / r.waitDays) * 100))}%"></i></div></div>`;
+      body += `<p class="muted" style="margin:10px 0 0">그룹 가입: ${fmtJoin(r.joinedAt)} · ${esc(g.name)}</p>`;
+    } else if (r.inGroup) {
+      body = `<div class="gbox wait"><b>그룹에 가입되어 있어요</b><p>가입 날짜는 지금 확인할 수 없어요. 문의하기로 물어봐 주세요.</p></div>`;
+    } else {
+      body = `<div class="card empty">지금은 확인할 수 없어요. 잠시 후 다시 해 주세요.</div>`;
+    }
+    out.innerHTML = `<div class="card enter">${head}<div style="margin-top:16px">${body}</div></div>`;
+  };
+  form.addEventListener('submit', (e) => { e.preventDefault(); run(); });
+  if (q) { inp.value = q; run(); } else inp.focus();
 }
 
 // ---------- 마이페이지 ----------
