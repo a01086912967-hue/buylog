@@ -103,4 +103,4 @@ function init(c) {
     setInterval(() => checkDue().catch((e) => console.error('[후기 알림] 오류:', e.message)), CHECK_EVERY_MS);
 }
 
-module.exports = { init, schedule, dmPayload, checkDue };
+module.exports = { init, schedule, dmPayload, checkDue, REVIEW_CHANNEL_ID };
