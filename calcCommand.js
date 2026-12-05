@@ -82,6 +82,7 @@ async function handle(interaction, { roleId, isAdmin, getGuildIconBuf, color }) 
             result,
             guildName: home ? home.name : 'SODDU SHOP',
             guildIconBuf: await iconOf(home, getGuildIconBuf),
+            brand: true,
         });
         // 서버의 다른 카드들과 같은 컴포넌트 V2 이미지 카드
         await send({
@@ -116,4 +117,4 @@ async function iconOf(guild, getGuildIconBuf) {
     return buf;
 }
 
-module.exports = { commands, handle };
+module.exports = { commands, handle, canUse };
