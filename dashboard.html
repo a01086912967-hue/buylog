@@ -608,6 +608,39 @@ input[type=email]:disabled { background: var(--soft3); color: var(--muted); }
 .tick span { display: block; font-size: 12px; color: var(--muted2); margin-top: 2px; }
 .tick .tdot { position: absolute; top: 10px; right: 10px; width: 8px; height: 8px; border-radius: 50%; background: #22A66C; box-shadow: 0 0 0 3px rgba(34,166,108,.18); }
 @media (max-width: 600px) { .tick { left: 12px; bottom: 16px; font-size: 13px; padding: 8px 14px 8px 8px; } .tick img { width: 34px; height: 34px; } }
+#splash { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; background: var(--bg); transition: opacity .55s ease, visibility .55s; }
+#splash.out { opacity: 0; visibility: hidden; }
+#splash.out .spl { transform: scale(1.06); }
+.spl { display: flex; flex-direction: column; align-items: center; gap: 14px; transition: transform .55s var(--soft-e); }
+.splogo { width: 92px; height: 92px; border-radius: 30px; background: #fff; display: grid; place-items: center; box-shadow: 0 18px 44px rgba(47,127,224,.25); animation: splfloat 2.2s ease-in-out infinite, pop .7s var(--spring) both; }
+.splogo img { width: 70px; height: 70px; }
+.spl b { font-size: 19px; letter-spacing: 3px; color: var(--navy); animation: rise .6s .15s var(--soft-e) both; }
+.splbar { display: block; width: 120px; height: 5px; border-radius: 99px; background: var(--line); overflow: hidden; animation: rise .6s .25s var(--soft-e) both; }
+.splbar i { display: block; width: 40%; height: 100%; border-radius: 99px; background: var(--blue); animation: splbar 1.1s ease-in-out infinite; }
+@keyframes splfloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
+@keyframes splbar { 0% { transform: translateX(-110%); } 100% { transform: translateX(260%); } }
+.snow { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 4; }
+.slrsec { margin-top: 44px; }
+.slrgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
+.slr { border: 0; background: var(--card); border-radius: 26px; padding: 22px 16px; text-align: center; cursor: pointer; box-shadow: 0 6px 20px rgba(27,43,68,.05); transition: transform .5s var(--spring), box-shadow .3s; color: inherit; font: inherit; }
+.slr:hover { transform: translateY(-4px); box-shadow: 0 14px 30px rgba(47,127,224,.14); } .slr:active { transform: scale(.97); }
+.slr img { width: 70px; height: 70px; border-radius: 50%; background: var(--soft); box-shadow: 0 0 0 4px var(--soft); }
+.slr > b { display: block; font-size: 18px; margin-top: 12px; letter-spacing: 1px; }
+.vbadge { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; background: var(--soft); color: var(--blue-d); font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 99px; } .vbadge svg.i { margin: 0; }
+.vbadge.big { font-size: 13px; padding: 5px 12px; margin: 0; }
+.slrst { display: flex; justify-content: center; gap: 16px; margin-top: 14px; font-size: 12.5px; color: var(--muted); } .slrst b { display: block; font-size: 17px; color: var(--navy); }
+.slrk { display: flex; justify-content: center; gap: 4px; margin-top: 12px; flex-wrap: wrap; } .slrk .tag { font-size: 11.5px; padding: 3px 9px; }
+.sphead { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; } .sphead img { width: 96px; height: 96px; border-radius: 50%; box-shadow: 0 0 0 5px var(--soft); } .sphead > div { flex: 1; min-width: 200px; } .sphead h1 { margin: 0; letter-spacing: 2px; }
+.kbar { display: grid; grid-template-columns: 60px 1fr 60px; align-items: center; gap: 12px; font-size: 14px; } .kbar .prog { margin: 0; height: 10px; } .kbar b { text-align: right; }
+.rtx { display: flex; align-items: center; gap: 8px; padding: 11px 2px; border-bottom: 1px solid var(--line2); font-size: 14px; } .rtx:last-child { border: 0; }
+.mehead { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; } .mehead img { width: 76px; height: 76px; border-radius: 50%; box-shadow: 0 0 0 4px var(--soft); }
+.gbadge { display: inline-block; padding: 4px 12px; border-radius: 99px; font-size: 12.5px; font-weight: 800; letter-spacing: .5px; }
+.nrow { display: flex; gap: 14px; align-items: flex-start; padding: 14px 10px; border-radius: 18px; cursor: pointer; transition: background .3s; position: relative; }
+.nrow:hover { background: var(--soft3); } .nrow + .nrow { margin-top: 2px; }
+.nrow.unread { background: var(--soft2); } .nrow.unread::before { content: ""; position: absolute; left: 2px; top: 22px; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); }
+.nic { width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center; flex: none; background: var(--soft); color: var(--blue); } .nic svg.i { margin: 0; }
+.nic.t-apply { background: var(--okbg); color: var(--ok); } .nic.t-notice { background: var(--warnbg); color: var(--warn); }
+.ntx { flex: 1; min-width: 0; } .ntx b { font-size: 15px; } .ntx small { color: var(--muted2); white-space: nowrap; } .ntx p { margin: 4px 0 0; color: var(--muted); font-size: 14px; line-height: 1.6; }
 @keyframes shimmer { to { transform: translateX(100%); } }
 @keyframes rowin { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @keyframes fadeout { to { opacity: 0; } }
@@ -650,6 +683,7 @@ html[data-theme="dark"] .themebtn .sun { display: block; } html[data-theme="dark
 </style>
 </head>
 <body>
+<div id="splash" aria-hidden="true"><div class="spl"><div class="splogo"><img src="/logo.png" alt=""></div><b>SODDU SHOP</b><i class="splbar"><i></i></i></div></div>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><linearGradient id="lgSky" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#9fd6ff"/><stop offset="0.55" stop-color="#4aa3f7"/><stop offset="1" stop-color="#2c7fe6"/></linearGradient><radialGradient id="lgGlow" cx="0.28" cy="0.18" r="0.7"><stop offset="0" stop-color="#fff" stop-opacity="0.55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs></svg>
 <div id="top"></div>
 <div class="wrap" id="app"></div>
@@ -685,6 +719,7 @@ const IC = {
   bank: 'M3 10l9-6 9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 21h18',
   doc: 'M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6',
   check: 'M5 12l5 5 9-10',
+  bell: 'M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0',
 };
 const ic = (n, s = 18) => `<svg class="i" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${IC[n]}"/></svg>`;
 const LOGO_INNER = '<rect width="512" height="512" rx="116" fill="url(#lgSky)"/><rect width="512" height="512" rx="116" fill="url(#lgGlow)"/><g opacity="0.55" fill="#fff"><rect x="296" y="120" width="130" height="38" rx="19"/><circle cx="344" cy="122" r="26"/><circle cx="384" cy="130" r="20"/></g><g fill="#f7fbff"><rect x="86" y="268" width="340" height="112" rx="56"/><circle cx="190" cy="266" r="76"/><circle cx="298" cy="236" r="94"/><circle cx="372" cy="294" r="60"/></g><path d="M146 138L156 168L186 178L156 188L146 218L136 188L106 178L136 168Z" fill="#fff"/><path d="M400 372L406 390L424 396L406 402L400 420L394 402L376 396L394 390Z" fill="#fff" opacity="0.9"/>';
@@ -782,6 +817,9 @@ function route() {
   const h = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   state.gid = null; state.pid = null; state.page = 'home';
   if (h[0] === 'account') state.page = 'account';
+  else if (h[0] === 'me') state.page = 'me';
+  else if (h[0] === 'notifications') state.page = 'notifications';
+  else if (h[0] === 'seller' && /^\d{2,25}$/.test(h[1] || '')) { state.page = 'seller'; state.sellerId = h[1]; }
   else if (h[0] === 'apply') state.page = 'apply';
   else if (h[0] === 'support') { state.page = 'home'; state.wantWid = h[1] || 'home'; }
   else if (h[0] === 'admin' && h[1] === 'support') { state.page = 'admin-support'; state.supId = h[2] || null; }
@@ -811,6 +849,8 @@ async function load() {
     catch (e) { toast(e.message, true); state.gid = null; state.data = null; location.hash = '#/'; return; }
   }
   render();
+  hideSplash();
+  if (!state.me && (state.page === 'home' || state.page === 'overview')) startSnow(); else stopSnow();
   if (state.wantWid) { const w = state.wantWid; state.wantWid = null; history.replaceState(null, '', '#/'); openWidget(w === 'home' || w === 'new' || !state.me ? null : w); }
 }
 
@@ -835,6 +875,7 @@ function render() {
   if (!state.me) {
     $('#bar').innerHTML = ''; $('#bar').dataset.state = '';
     if (state.page.startsWith('doc-')) { app.innerHTML = `<main id="main" class="enter" style="max-width:860px;margin:10px auto 0"></main>${footerHtml()}`; pgDoc($('#main')); return; }
+    if (state.page === 'seller') { stopSnow(); app.innerHTML = `<main id="main" class="enter" style="max-width:1000px;margin:10px auto 0"></main>${footerHtml()}`; pgSeller($('#main')); return; }
     if (state.page === 'admin-support') { state.auth = 'login'; state.afterLogin = location.hash; renderLanding(app); return; }
     if (state.page === 'apply') { state.auth = 'login'; state.afterLogin = '#/apply'; renderLanding(app); toast('진행자 신청은 로그인한 뒤에 할 수 있어요.'); return; }
     return renderLanding(app);
@@ -842,7 +883,7 @@ function render() {
   const sideHtml = renderSide();
   app.innerHTML = `<div class="shell"><aside class="card side">${sideHtml}</aside><main id="main"></main></div>${footerHtml()}`;
   placePill();
-  updateBadges();
+  updateBadges(); updateNotiBadge();
   renderMain();
 }
 
@@ -875,7 +916,7 @@ function renderSide() {
     h += `<div class="g"><div class="gicon">${me.avatar ? `<img src="${esc(me.avatar)}" alt="">` : esc((me.name || '?').slice(0, 1))}</div><div><b>${esc(me.name)}</b><span class="muted">${me.isAdmin ? '관리자' : '내 계정'}</span></div></div><nav class="nav">
       ${nb('#/', ic('home') + '서버 목록', p === 'home')}`;
   }
-  h += `${nb('#/account', ic('sliders') + '내 계정', p === 'account')}`;
+  h += `${nb('#/me', ic('user') + '마이페이지', p === 'me')}${nb('#/notifications', ic('bell') + '알림함<span class="nb" id="nb-noti"></span>', p === 'notifications')}${nb('#/account', ic('sliders') + '내 계정', p === 'account')}`;
   h += `<div class="sec">진행자 · 고객지원</div>${nb('#/apply', ic('badge') + '진행자 신청', p === 'apply')}<button data-act="wopen">${ic('chat')}1:1 상담<span class="nb" id="nb-sup"></span></button>`;
   if (me.isAdmin) {
     h += `<div class="sec">관리자 전용</div>${nb('#/admin/support', ic('chat') + '문의 관리<span class="nb" id="nb-adm"></span>', p === 'admin-support')}${nb('#/admin/applications', ic('badge') + '진행자 신청 관리', p === 'admin-applications')}${nb('#/admin/logs', ic('shield') + '로그인 기록', p === 'admin-logs')}${nb('#/admin/accounts', ic('users') + '계정 목록', p === 'admin-accounts')}${nb('#/admin/site', ic('link') + '첫 화면 링크', p === 'admin-site')}`;
@@ -895,12 +936,12 @@ function renderMain() {
     clearTimeout(state._enterT); state._enterT = setTimeout(() => main.classList.remove('enter'), 900);
   }
   const p = state.page;
-  const needGuild = !['home', 'account', 'apply', 'support'].includes(p) && !p.startsWith('admin-') && !p.startsWith('doc-');
+  const needGuild = !['home', 'account', 'apply', 'support', 'me', 'notifications', 'seller'].includes(p) && !p.startsWith('admin-') && !p.startsWith('doc-');
   const showBar = ['panel', 'tsettings', 'welcome', 'auto'].includes(p);
   if (needGuild && (!state.gid || !state.data)) { main.innerHTML = SK(6, true); $('#bar').innerHTML = ''; return; }
   renderBar();
   const fn = { home: pgHome, account: pgAccount, overview: pgOverview, tickets: pgTickets, tsettings: pgTSettings, panel: pgPanel, stats: pgStats, purchases: pgPurchases, users: pgUsers, welcome: pgWelcome, auto: pgAuto,
-    apply: pgApply, 'admin-support': pgAdminSupport, 'admin-applications': pgAdminApps, 'admin-logs': pgAdminLogs, 'admin-accounts': pgAdminAccounts, 'admin-site': pgAdminSite }[p] || (p.startsWith('doc-') ? pgDoc : null);
+    apply: pgApply, me: pgMe, notifications: pgNoti, seller: pgSeller, 'admin-support': pgAdminSupport, 'admin-applications': pgAdminApps, 'admin-logs': pgAdminLogs, 'admin-accounts': pgAdminAccounts, 'admin-site': pgAdminSite }[p] || (p.startsWith('doc-') ? pgDoc : null);
   if (!fn) { main.innerHTML = '<div class="empty">페이지를 찾을 수 없어요.</div>'; return; }
   if (p === 'panel' && !curPanel()) { location.hash = `#/g/${state.gid}/tickets`; return; }
   fn(main);
@@ -924,6 +965,8 @@ function renderLanding(app) {
       ${tile('chart', '누적 판매 로벅스', st && st.robux, ' R$', true)}
       ${tile('ticket', '최근 7일 거래', st && st.week, '건')}
     </section>
+    <section class="slrsec"><div class="rvhead"><div><h2>판매자 소개</h2><p class="muted">본인 확인을 마친 SODDU SHOP 판매자들이에요. 눌러서 프로필을 볼 수 있어요.</p></div></div>
+      <div class="slrgrid" id="sellers">${sellersHtml()}</div></section>
     <section class="rvsec">
       <div class="rvhead"><div><h2><span class="live"><i></i>LIVE</span> 실시간 구매 후기</h2><p class="muted">후기 채널에 올라온 구매자 후기를 그대로 보여드려요.</p></div>
         <div class="rvnav"><button class="rvb" data-act="rv-prev" aria-label="이전">${ic('back', 18)}</button><button class="rvb" data-act="rv-next" aria-label="다음" style="transform:scaleX(-1)">${ic('back', 18)}</button></div></div>
@@ -944,6 +987,7 @@ function renderLanding(app) {
     ${footerHtml()}`;
   bindAuth(); startTimer(); pwCheck(); countUp(app); startReviews(); startTicker();
   if (!sc || Date.now() - (state.showcaseTs || 0) > 60000) loadShowcase();
+  if (!state.sellers) loadSellers();
 }
 function reviewsHtml(sc) {
   if (!sc) return [0, 1, 2].map(() => `<div class="rv"><div class="sk skl" style="width:50%"></div><div class="sk skl"></div><div class="sk skl" style="width:80%"></div></div>`).join('');
@@ -1910,12 +1954,19 @@ const avatarOf = (src, fallback = 'user') => (src ? `<img src="${esc(src)}" alt=
 // ----- 실시간 연결 -----
 async function startSupport() {
   if (sup.es || !state.me) return;
-  await refreshLists();
+  await refreshLists(); loadNoti();
   const es = new EventSource('/api/inquiry/stream'); sup.es = es;
   es.addEventListener('inq', (e) => onInq(JSON.parse(e.data)));
   es.addEventListener('msg', (e) => onMsg(JSON.parse(e.data)));
   es.addEventListener('typing', (e) => { const d = JSON.parse(e.data); if (sup.cur && sup.cur.id === d.id) showTyping(); });
   es.addEventListener('read', (e) => { const d = JSON.parse(e.data); if (sup.cur && sup.cur.id === d.id) { sup.cur[d.by === 'admin' ? 'readAdminTs' : 'readUserTs'] = d.ts; drawReceipt(); } });
+  es.addEventListener('noti', (e) => {
+    const n = JSON.parse(e.data);
+    if (!state.noti) state.noti = { items: [], unread: 0 };
+    state.noti.items.unshift(n); state.noti.unread++; updateNotiBadge();
+    if (state.page === 'notifications') drawNoti(state.noti);
+    else { toast(`새 알림: ${n.title}`); const t = $('#toast .toast'); if (t) { t.style.cursor = 'pointer'; t.onclick = () => go('#/notifications'); } }
+  });
   es.addEventListener('gone', (e) => { const d = JSON.parse(e.data); sup.mine.delete(d.id); sup.adm.delete(d.id); updateBadges(); drawIList(); if (wid.open && wid.view === 'home') drawWidget();
     if (sup.cur && sup.cur.id === d.id) { sup.cur = null; toast('삭제된 상담이에요.', true); if (sup.ctx === 'widget') { wid.view = 'home'; drawWidget(); } else location.hash = '#/admin/support'; } });
   es.onopen = () => { if (sup.wasDown) { sup.wasDown = false; refreshLists().then(reloadCur); } };
@@ -2207,6 +2258,132 @@ document.addEventListener('paste', (e) => {
 });
 mountWidget();
 
+// ---------- 로딩 화면 ----------
+const T0 = performance.now();
+setTimeout(() => hideSplash(), 5000); // 혹시 불러오기가 늦어도 5초 뒤엔 닫아요
+function hideSplash() {
+  const sp = $('#splash'); if (!sp || sp.classList.contains('out')) return;
+  setTimeout(() => { sp.classList.add('out'); setTimeout(() => sp.remove(), 650); }, Math.max(0, 750 - (performance.now() - T0)));
+}
+
+// ---------- 눈 내리는 효과 (12월 ~ 2월, 첫 화면에서만) ----------
+const SNOW_SEASON = [12, 1, 2].includes(new Date().getMonth() + 1);
+let snow = null;
+function startSnow() {
+  if (!SNOW_SEASON || reduce || snow || $('#snow')) return;
+  const c = document.createElement('canvas'); c.id = 'snow'; c.className = 'snow'; document.body.appendChild(c);
+  const ctx = c.getContext('2d'); let W = 0, H = 0, dpr = Math.min(2, devicePixelRatio || 1);
+  const resize = () => { W = innerWidth; H = innerHeight; c.width = W * dpr; c.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); };
+  resize(); addEventListener('resize', resize);
+  const N = Math.round(Math.min(90, (innerWidth * innerHeight) / 16000));
+  const flakes = Array.from({ length: N }, () => ({ x: Math.random() * W, y: Math.random() * H, r: 1.4 + Math.random() * 3.2, s: 0.35 + Math.random() * 0.9, d: Math.random() * Math.PI * 2, w: 0.4 + Math.random() * 0.8 }));
+  let last = performance.now(), raf = 0;
+  const frame = (t) => {
+    const dt = Math.min(50, t - last) / 16.7; last = t;
+    ctx.clearRect(0, 0, W, H);
+    const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+    for (const f of flakes) {
+      f.y += f.s * dt; f.d += 0.012 * dt; f.x += Math.sin(f.d) * f.w * 0.6 * dt;
+      if (f.y > H + 6) { f.y = -6; f.x = Math.random() * W; }
+      if (f.x > W + 6) f.x = -6; if (f.x < -6) f.x = W + 6;
+      const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r);
+      g.addColorStop(0, 'rgba(255,255,255,0.95)'); g.addColorStop(1, dark ? 'rgba(255,255,255,0)' : 'rgba(150,190,240,0.25)');
+      ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
+      if (!dark) { ctx.lineWidth = 0.6; ctx.strokeStyle = 'rgba(110,160,225,0.35)'; ctx.stroke(); }
+    }
+    raf = requestAnimationFrame(frame);
+  };
+  raf = requestAnimationFrame(frame);
+  snow = { stop() { cancelAnimationFrame(raf); removeEventListener('resize', resize); c.remove(); snow = null; } };
+}
+function stopSnow() { if (snow) snow.stop(); document.querySelectorAll('#snow').forEach((c) => c.remove()); }
+
+// ---------- 판매자 소개 (첫 화면) / 판매자 프로필 ----------
+const KINDN = { robux: '로벅스', ingame: '인게임', etc: '기타' };
+const daysSince = (ts) => (ts ? Math.max(1, Math.floor((Date.now() - ts) / 86400000)) : 0);
+async function loadSellers() {
+  try { const r = await fetch('/api/public/sellers', { credentials: 'same-origin' }).then((x) => x.json()); state.sellers = r.sellers || []; } catch (_) { state.sellers = []; }
+  const box = $('#sellers'); if (box) { box.innerHTML = sellersHtml(); }
+}
+function sellersHtml() {
+  const list = state.sellers;
+  if (!list) return [0, 1, 2].map(() => `<div class="slr"><div class="sk" style="width:64px;height:64px;border-radius:50%;margin:0 auto"></div><div class="sk skl" style="width:60%;margin:14px auto 8px"></div><div class="sk skl" style="width:80%;margin:0 auto"></div></div>`).join('');
+  if (!list.length) return '<div class="empty" style="grid-column:1/-1">판매자 정보를 불러오지 못했어요.</div>';
+  return list.map((s, i) => `<button class="slr stg" ${stg(i)} data-go="#/seller/${s.id}"><img src="${esc(s.avatar || AVATAR)}" alt=""><b>${esc(s.name)}</b><span class="vbadge">${ic('badge', 13)}인증 판매자</span>
+    <div class="slrst"><span><b>${fmtN(s.count)}</b>거래</span><span><b>${fmtN(daysSince(s.since))}</b>일째</span></div>
+    <div class="slrk">${Object.entries(s.kinds).filter(([, n]) => n).sort((a, b) => b[1] - a[1]).map(([k]) => `<span class="tag">${KINDN[k]}</span>`).join('') || '<span class="tag off">새 판매자</span>'}</div></button>`).join('');
+}
+async function pgSeller(main) {
+  const id = state.sellerId, l = L();
+  main.innerHTML = `<div style="padding:30px">${SK(6, true)}</div>`;
+  let s;
+  try { const r = await fetch(`/api/public/sellers/${id}`, { credentials: 'same-origin' }); const j = await r.json(); if (!r.ok) throw new Error(j.error || '판매자를 찾을 수 없어요.'); s = j.seller; }
+  catch (e) { main.innerHTML = `<div class="card empty">${esc(e.message)}<br><button class="btn" style="margin-top:14px" data-go="#/">처음으로</button></div>`; return; }
+  if (state.sellerId !== id) return;
+  const total = Math.max(1, s.kinds.robux + s.kinds.ingame + s.kinds.etc);
+  const bar = (k) => `<div class="kbar"><span>${KINDN[k]}</span><div class="prog"><i style="width:${Math.round((s.kinds[k] / total) * 100)}%"></i></div><b>${fmtN(s.kinds[k])}건</b></div>`;
+  main.innerHTML = `<button class="btn ghost sm" data-go="#/" style="margin-bottom:14px">${ic('back', 15)}처음으로</button>
+    <div class="card sphead"><img src="${esc(s.avatar || AVATAR)}" alt=""><div><h1>${esc(s.name)}</h1><div class="row" style="gap:6px;margin-top:6px"><span class="vbadge big">${ic('badge', 14)}SODDU SHOP 인증 판매자</span>${s.last ? `<span class="tag off">최근 거래 ${fmtAgo(s.last)}</span>` : ''}</div>
+      <p class="muted" style="margin:10px 0 0">함께한 지 <b>${fmtN(daysSince(s.since))}일</b>째 · 본인 확인을 마친 판매자예요.</p></div>
+      <a class="btn big" ${ext(l.supportUrl)}>이 판매자에게 구매하기</a></div>
+    <div class="grid s gap">
+      <div class="card stat"><div class="k">총 거래</div><div class="v">${cnt(s.count, '건')}</div></div>
+      <div class="card stat"><div class="k">구매한 손님</div><div class="v">${cnt(s.buyers, '명')}</div></div>
+      <div class="card stat"><div class="k">다시 찾은 손님</div><div class="v">${cnt(s.repeat, '명')}</div></div>
+      <div class="card stat"><div class="k">최근 7일 거래</div><div class="v">${cnt(s.week, '건')}</div></div></div>
+    <div class="cols gap"><div class="card"><h2>담당 분야</h2><div style="margin-top:14px;display:flex;flex-direction:column;gap:12px">${bar('robux')}${bar('ingame')}${bar('etc')}</div></div>
+      <div class="card"><h2>최근 거래</h2><div style="margin-top:8px">${s.recent.length ? s.recent.map((r, i) => `<div class="rtx stg" ${stg(i)}><span class="tag">${KINDN[r.kind] || ''}</span><b>${esc(r.buyer)}</b>님 · ${esc(r.what)}<span class="muted" style="margin-left:auto">${fmtAgo(r.ts)}</span></div>`).join('') : '<div class="empty">아직 거래가 없어요.</div>'}</div></div></div>`;
+  countUp(main);
+}
+
+// ---------- 마이페이지 ----------
+async function pgMe(main) {
+  const me = state.me;
+  main.innerHTML = `<h1>마이페이지</h1><p class="muted">내 구매 기록, 상담, 진행자 신청을 한 곳에서 봐요.</p><div id="mew" class="gap"><div class="card">${SK(6, true)}</div></div>`;
+  let d;
+  try { d = await api('/api/me/summary'); } catch (e) { if ($('#mew')) $('#mew').innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return; }
+  if (state.page !== 'me' || !$('#mew')) return;
+  const g = d.grade;
+  const ast = d.apply ? { pending: ['검토 중', 'warn'], approved: ['승인됨', 'ok'], rejected: ['거절됨', 'bad'] }[d.apply.status] : null;
+  $('#mew').innerHTML = `<div class="card mehead"><img src="${esc(me.avatar || AVATAR)}" alt=""><div style="flex:1;min-width:0"><h2 style="margin:0">${esc(me.name)}</h2>
+      <div class="row" style="gap:6px;margin-top:8px">${g ? `<span class="gbadge" style="background:linear-gradient(135deg,${g.c1},${g.c2});color:${g.text}">${esc(g.name)}</span>` : '<span class="tag off">등급 없음</span>'}${d.joined ? `<span class="tag off">서버 가입 ${fmtD(d.joined)}</span>` : ''}${d.discord ? '<span class="tag ok">디스코드 연결됨</span>' : ''}</div></div>
+      <button class="btn ghost" data-go="#/notifications">${ic('bell', 16)}알림함${d.unread ? ` <span class="nb show" style="margin-left:6px">${d.unread}</span>` : ''}</button></div>
+    ${d.discord ? `<div class="grid s gap"><div class="card stat"><div class="k">거래 횟수</div><div class="v">${cnt(d.totals.count, '회')}</div></div><div class="card stat"><div class="k">총 구매 금액</div><div class="v">${cnt(d.totals.spent, '원')}</div></div>
+      <div class="card stat"><div class="k">구매한 로벅스</div><div class="v">${cnt(d.totals.robux, ' R$')}</div></div><div class="card stat"><div class="k">진행 중인 상담</div><div class="v">${cnt(d.inquiries.filter((q) => q.status !== 'closed').length, '개')}</div></div></div>`
+      : `<div class="card" style="text-align:center;padding:30px"><b>디스코드를 연결하면 내 구매 기록이 보여요.</b><p class="muted">구매 기록은 디스코드 계정 기준으로 저장돼요.</p>${state.pub.discordLogin ? '<a class="btn dc" href="/link/discord">디스코드 연결하기</a>' : ''}</div>`}
+    ${d.discord ? `<div class="card gap"><h2>내 구매 기록</h2>${d.purchases.length ? `<div class="tw" style="margin-top:10px"><table><tr><th>구매 ID</th><th>날짜</th><th>종류</th><th>상품</th><th class="num">수량</th><th class="num">금액</th><th>판매자</th></tr>
+      ${d.purchases.map((x, i) => `<tr class="stg" ${stg(i)}><td class="mono"><b>${esc(x.code)}</b></td><td style="white-space:nowrap">${fmtD(x.ts)}</td><td><span class="tag">${KINDN[x.kind] || ''}</span></td><td>${esc(x.item || '-')}</td><td class="num">${esc(x.qty || '-')}</td><td class="num"><b>${fmtN(x.spent)}원</b></td><td>${esc(x.seller || '-')}</td></tr>`).join('')}</table></div>` : '<div class="empty">아직 구매 기록이 없어요.</div>'}</div>` : ''}
+    <div class="cols gap"><div class="card"><div class="row between"><h2 style="margin:0">내 상담</h2><button class="btn sm" data-act="wopen">새 상담</button></div>
+      <div style="margin-top:10px">${d.inquiries.length ? d.inquiries.slice(0, 6).map((q) => `<div class="ii" data-act="wopen-room" data-id="${q.id}"><div class="av">${ic('chat', 18)}</div><div class="tx"><div class="t1"><b>${esc(q.title)}</b><small>${fmtAgo(q.updatedTs)}</small></div>
+        <div class="t2"><span>${q.agent ? `담당 ${esc(q.agent.name)}` : '상담원 연결 중'}</span>${q.unread ? `<span class="nb show">${q.unread}</span>` : ''}</div></div></div>`).join('') : '<div class="empty">상담 내역이 없어요.</div>'}</div></div>
+      <div class="card"><h2>진행자 신청</h2>${d.apply ? `<div class="row between" style="margin-top:12px"><div><span class="tag ${ast[1]}">${ast[0]}</span><div class="muted" style="margin-top:6px">${fmtT(d.apply.ts)} 신청</div></div><button class="btn ghost" data-go="#/apply">자세히</button></div>`
+        : `<p class="muted">SODDU SHOP 판매자로 활동하고 싶다면 신청해 보세요.</p><button class="btn" data-go="#/apply">${ic('badge', 16)}진행자 신청하기</button>`}</div></div>`;
+  countUp($('#mew'));
+}
+
+// ---------- 알림함 ----------
+const NICON = { support: 'chat', apply: 'badge', notice: 'bell', system: 'bell' };
+async function loadNoti() { try { const r = await api('/api/notifications'); state.noti = r; updateNotiBadge(); return r; } catch (_) { return null; } }
+function updateNotiBadge() {
+  const n = (state.noti && state.noti.unread) || 0, el = $('#nb-noti');
+  if (el) { el.textContent = n > 99 ? '99+' : n; el.classList.toggle('show', n > 0); }
+}
+async function pgNoti(main) {
+  main.innerHTML = `<div class="row between"><div><h1>알림함</h1><p class="muted">상담 답변, 진행자 신청 결과, 공지가 여기에 모여요.</p></div><button class="btn ghost" data-act="noti-readall">모두 읽음</button></div>
+    ${state.me.isAdmin ? `<div class="card gap"><h2>공지 알림 보내기 <span class="tag off">관리자</span></h2><p class="muted" style="margin:4px 0 12px">모든 회원 알림함에 바로 떠요.</p>
+      <div class="cols"><div><div class="field"><label>제목</label><input type="text" id="ntt" maxlength="80" placeholder="예) 크리스마스 이벤트 시작!"></div><div class="field"><label>이동할 주소 (선택)</label><input type="text" id="ntl" maxlength="200" placeholder="https://..."></div></div>
+      <div><div class="field"><label>내용 (선택)</label><textarea id="ntb" maxlength="300" style="min-height:120px"></textarea></div></div></div><button class="btn" data-act="noti-send">${ic('bell', 16)}공지 보내기</button></div>` : ''}
+    <div class="card gap" id="nlist">${SK(5)}</div>`;
+  const r = await loadNoti(); if (state.page !== 'notifications' || !$('#nlist')) return;
+  drawNoti(r);
+}
+function drawNoti(r) {
+  const el = $('#nlist'); if (!el || !r) return;
+  el.innerHTML = r.items.length ? r.items.map((n, i) => `<div class="nrow stg ${n.read ? '' : 'unread'}" ${stg(i)} data-act="noti-open" data-id="${n.id}" data-link="${esc(n.link || '')}"><div class="nic t-${n.type}">${ic(NICON[n.type] || 'bell', 18)}</div>
+    <div class="ntx"><div class="row between" style="gap:8px"><b>${esc(n.title)}</b><small>${fmtAgo(n.ts)}</small></div>${n.body ? `<p>${esc(n.body)}</p>` : ''}${n.type === 'notice' ? `<span class="tag off" style="margin-top:6px">공지${n.by ? ` · ${esc(n.by)}` : ''}</span>` : ''}</div>
+    ${n.type === 'notice' && state.me.isAdmin ? `<button class="btn sm ghost danger" data-act="noti-del" data-id="${n.id}">${ic('trash', 14)}</button>` : ''}</div>`).join('') : '<div class="empty">알림이 없어요.</div>';
+}
+
 // ---------- 관리자 ----------
 const LTYPE = { signup: ['가입', ''], login: ['로그인', 'ok'], fail: ['실패', 'bad'], discord_login: ['디스코드 로그인', 'ok'], discord_link: ['디스코드 연결', ''], logout: ['로그아웃', 'off'], action: ['설정 변경', 'warn'] };
 async function pgAdminLogs(main) {
@@ -2296,6 +2473,23 @@ document.addEventListener('click', async (e) => {
   const T_ = T(), panels = T_ && T_.panels, p = state.pid ? curPanel() : null;
 
   if (act === 'theme') { toggleTheme(); return; }
+  if (act === 'noti-readall') { try { state.noti = await api('/api/notifications/read', { method: 'POST', body: JSON.stringify({ all: true }) }); drawNoti(state.noti); updateNotiBadge(); toast('모두 읽음으로 표시했어요'); } catch (err) { toast(err.message, true); } return; }
+  if (act === 'noti-open') {
+    const id = el.dataset.id, link = el.dataset.link || '';
+    api('/api/notifications/read', { method: 'POST', body: JSON.stringify({ ids: [id] }) }).then((r) => { state.noti = r; updateNotiBadge(); if (state.page === 'notifications') drawNoti(r); }).catch(() => {});
+    if (link.startsWith('support:')) openWidget(link.slice(8));
+    else if (link.startsWith('#/')) go(link);
+    else if (/^https?:\/\//.test(link)) window.open(link, '_blank', 'noopener');
+    return;
+  }
+  if (act === 'noti-send') {
+    const title = $('#ntt').value.trim(); if (!title) return toast('제목을 적어 주세요.', true);
+    el.disabled = true;
+    try { await api('/api/admin/notices', { method: 'POST', body: JSON.stringify({ title, body: $('#ntb').value, link: $('#ntl').value }) }); $('#ntt').value = $('#ntb').value = $('#ntl').value = ''; toast('공지 알림을 보냈어요'); await loadNoti(); drawNoti(state.noti); }
+    catch (err) { toast(err.message, true); }
+    el.disabled = false; return;
+  }
+  if (act === 'noti-del') { e.stopPropagation(); if (!confirm('이 공지를 지울까요?')) return; try { await api(`/api/admin/notices/${el.dataset.id}`, { method: 'DELETE' }); await loadNoti(); drawNoti(state.noti); } catch (err) { toast(err.message, true); } return; }
   if (act === 'rv-prev' || act === 'rv-next') { slideReviews(act === 'rv-next' ? 1 : -1, true); return; }
   if (act === 'open-dash') { if (state.me) { go('#/'); return; } state.auth = state.auth === 'signup' || state.auth === 'reset' ? state.auth : 'login'; const a = $('#authsec'); if (a) { a.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' }); const i = a.querySelector('input'); if (i && innerWidth > 860) setTimeout(() => i.focus({ preventScroll: true }), 500); } return; }
   if (act === 'apply-landing') { state.auth = 'login'; renderLanding($('#app')); toast('로그인하면 바로 진행자 신청을 할 수 있어요.'); state.afterLogin = '#/apply'; const f = $('#authform'); if (f) f.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' }); return; }
