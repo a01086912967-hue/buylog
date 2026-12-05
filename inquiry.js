@@ -11,6 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const store = require('./store');
+const notify = require('./notify');
 
 const DIR = path.join(store.DATA_DIR, 'inquiries');
 const FILES = path.join(DIR, 'files');
@@ -154,6 +155,19 @@ function emit(q, event, payload, { toUser = true, toAdmin = true } = {}) {
         }
     }
 }
+// 알림함 실시간 전달 (계정 하나 / 전체)
+function pushTo(accountId, event, data) {
+    for (const c of clients) {
+        if (c.accountId !== accountId) continue;
+        try { c.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch (e) {}
+    }
+}
+function broadcastAll(event, data) {
+    for (const c of clients) {
+        try { c.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch (e) {}
+    }
+}
+notify.setPusher(pushTo);
 const emitUpdate = (q) => emit(q, 'inq', (admin) => summary(q, admin));
 function openStream(req, res, account, admin) {
     res.writeHead(200, {
@@ -190,6 +204,9 @@ function addMessage(q, msg, ctx, req) {
     if (msg.from === 'admin') q.agent = { name: msg.name, avatar: msg.avatar || null };
     emit(q, 'msg', { id: q.id, message: pub(msg) });
     emitUpdate(q);
+
+    // 알림함에도 넣어요 (답변이 왔어요)
+    if (msg.from === 'admin') notify.push(q.accountId, { type: 'support', title: `${msg.name} 매니저가 답변했어요`, body: msg.image ? '(사진)' : msg.text.slice(0, 120), link: `support:${q.id}` });
 
     // 사용자가 사이트를 안 보고 있으면 디스코드 DM으로 알려줘요 (문의당 10분에 한 번)
     if (msg.from === 'admin' && q.discordId && ctx.client && !isOnline(q.accountId) && (dmSent.get(q.id) || 0) < Date.now() - 10 * 60 * 1000) {
@@ -388,4 +405,4 @@ async function handle(req, res, p, account, ctx) {
 }
 
 init();
-module.exports = { handle, CATS };
+module.exports = { handle, CATS, broadcastAll, mineOf: (accountId) => list.filter((q) => q.accountId === accountId).sort((a, b) => b.updatedTs - a.updatedTs).map((q) => summary(q, false)) };
