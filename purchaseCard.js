@@ -704,6 +704,9 @@ async function renderCalcCard(o) {
     ctx.textAlign = 'left';
     ctx.fillText(pillLabel, 80, 76);
     ctx.textBaseline = 'alphabetic';
+
+    // 오른쪽 위 SODDU SHOP 브랜드 (앱 명령어 /가격 /로벅스 에서만)
+    if (o.brand) await drawBrand(ctx, CW - 60, 50);
  
     // 타이틀 (그라데이션) + 서브
     ctx.font = '62px NSKB';
@@ -792,7 +795,11 @@ async function renderCalcCard(o) {
     const fW = ctx.measureText(formula).width;
  
     let rW = 0;
-    if (guildName) {
+    if (o.brand) {
+        ctx.font = '18px NSK';
+        ctx.fillStyle = 'rgba(40,90,160,0.55)';
+        rW = drawSpaced(ctx, 'SODX.SHOP', CW - 60, fy + 6, 4);
+    } else if (guildName) {
         ctx.font = '18px NSK';
         ctx.fillStyle = 'rgba(40,90,160,0.5)';
         rW = drawSpaced(ctx, guildName.toUpperCase(), CW - 60, fy + 6, 5);
@@ -808,6 +815,74 @@ async function renderCalcCard(o) {
     return canvas.toBuffer('image/png');
 }
  
+// ==================== SODDU SHOP 브랜드 표시 ====================
+// 로고 + SODDU SHOP 글자 + 작은 영문 글씨를 반투명 유리 알약 안에 넣어요. (rightX = 오른쪽 끝)
+let brandLogo;
+async function drawBrand(ctx, rightX, top) {
+    if (brandLogo === undefined) brandLogo = await loadImage(path.join(__dirname, 'logo.png')).catch(() => null);
+    const name = 'SODDU SHOP';
+    const sub = 'OFFICIAL CALCULATOR';
+    const spaced = (text, font, sp) => {
+        ctx.font = font;
+        return [...text].reduce((w, ch) => w + ctx.measureText(ch).width + sp, -sp);
+    };
+    const nameW = spaced(name, '26px NSKB', 2.2);
+    const subW = spaced(sub, '13px NSKB', 2.6);
+    const logoS = 44;
+    const padX = 12;
+    const w = padX + logoS + 14 + Math.max(nameW, subW) + 24;
+    const h = 66;
+    const x = rightX - w;
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(40,110,200,0.18)';
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetY = 6;
+    rr(ctx, x, top, w, h, h / 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    ctx.fill();
+    ctx.restore();
+    rr(ctx, x, top, w, h, h / 2);
+    setStroke(ctx, 'rgba(120,185,250,0.55)', 1.5);
+    ctx.stroke();
+
+    const lx = x + padX;
+    const ly = top + (h - logoS) / 2;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(lx + logoS / 2, ly + logoS / 2, logoS / 2, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.clip();
+    if (brandLogo) ctx.drawImage(brandLogo, lx + 4, ly + 4, logoS - 8, logoS - 8);
+    ctx.restore();
+    ctx.beginPath();
+    ctx.arc(lx + logoS / 2, ly + logoS / 2, logoS / 2, 0, Math.PI * 2);
+    setStroke(ctx, 'rgba(120,185,250,0.45)', 1.2);
+    ctx.stroke();
+
+    const tx = lx + logoS + 14;
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    const g = ctx.createLinearGradient(tx, 0, tx + nameW, 0);
+    g.addColorStop(0, '#1d3a66');
+    g.addColorStop(1, '#2f7fe0');
+    ctx.font = '26px NSKB';
+    ctx.fillStyle = g;
+    let cx = tx;
+    for (const ch of name) {
+        ctx.fillText(ch, cx, top + 35);
+        cx += ctx.measureText(ch).width + 2.2;
+    }
+    ctx.font = '13px NSKB';
+    ctx.fillStyle = 'rgba(61,155,245,0.9)';
+    cx = tx;
+    for (const ch of sub) {
+        ctx.fillText(ch, cx, top + 53);
+        cx += ctx.measureText(ch).width + 2.6;
+    }
+}
+
 module.exports = {
     helpers: { ensureFonts, rr, glow, cloud, sparkle, drawSky, drawCircleImage, setStroke, fit, clean, loadImage, MUTED, iconBag, iconList, iconCoin, iconUser, iconCalendar },
     renderCalcCard,
