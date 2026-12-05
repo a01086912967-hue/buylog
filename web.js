@@ -26,6 +26,9 @@ const apply = require('./apply');
 const inquiry = require('./inquiry');
 const mailer = require('./mailer');
 const { REVIEW_CHANNEL_ID } = require('./reviewReminder');
+const notify = require('./notify');
+const { TIER_ROLES } = require('./roles');
+const SELLER_ROLE_ID = '1456747541348749342'; // 판매자 역할 (판매자 프로필에 나오는 사람)
 
 const oauthStates = new Map(); // state -> { mode, accountId, exp }
 const PUBLIC_DIR = __dirname; // 아이콘 파일들은 저장소 맨 위에 있어요 (STATIC 목록에 있는 파일만 보여줘요)
@@ -295,20 +298,89 @@ const cleanReview = (t) =>
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, 220);
+// SODDU SHOP 서버 (후기 채널이 있는 서버, 없으면 멤버가 제일 많은 서버)
+async function mainGuild() {
+    if (!client) return null;
+    const ch = client.channels.cache.get(REVIEW_CHANNEL_ID) || (await client.channels.fetch(REVIEW_CHANNEL_ID).catch(() => null));
+    return (ch && ch.guild) || [...client.guilds.cache.values()].sort((a, b) => b.memberCount - a.memberCount)[0] || null;
+}
+// 역할 인원을 정확히 세려고 멤버 목록을 10분마다 새로 받아요
+async function refreshMembers(guild) {
+    if (!guild || Date.now() - membersFetchedTs < 10 * 60 * 1000) return;
+    membersFetchedTs = Date.now();
+    await guild.members.fetch().catch(() => null);
+}
+
+// ---------- 판매자 프로필 (공개: 이름은 앞 글자만) ----------
+const maskFirst = (n, fallback = '판매자') => {
+    const s = [...String(n || '').trim()];
+    return s.length ? s[0] + '*'.repeat(Math.max(2, Math.min(4, s.length - 1))) : fallback;
+};
+let sellersCache = { ts: 0, data: null };
+async function sellersPublic() {
+    if (sellersCache.data && Date.now() - sellersCache.ts < 60 * 1000) return sellersCache.data;
+    const guild = await mainGuild();
+    if (!guild) return [];
+    await refreshMembers(guild);
+    const role = guild.roles.cache.get(SELLER_ROLE_ID);
+    const members = role ? [...role.members.values()].filter((m) => !m.user.bot) : [];
+    const data = members.map((m) => {
+        const st = store.sellerStats(m.id, 8);
+        return {
+            id: m.id,
+            name: maskFirst(m.displayName),
+            avatar: m.displayAvatarURL({ extension: 'png', size: 128 }),
+            since: m.joinedTimestamp || null,
+            count: st.count,
+            buyers: st.buyers,
+            repeat: st.repeatBuyers || 0,
+            week: st.week.count,
+            kinds: { robux: st.byKind.robux.count, ingame: st.byKind.ingame.count, etc: st.byKind.etc.count },
+            last: st.last,
+            recent: st.recent.map((x) => {
+                const bm = guild.members.cache.get(x.buyerId);
+                return { buyer: maskFirst(bm ? bm.displayName : '', '구매자'), what: x.kind === 'robux' && x.robux ? `${Number(x.robux).toLocaleString('ko-KR')} R$` : String(x.item || '상품').slice(0, 18), kind: x.kind, ts: x.ts };
+            }),
+        };
+    }).sort((a, b) => b.count - a.count);
+    sellersCache = { ts: Date.now(), data };
+    return data;
+}
+
+// ---------- 마이페이지 ----------
+async function mySummary(account) {
+    const out = { discord: !!account.discordId, totals: { count: 0, spent: 0, robux: 0 }, purchases: [], grade: null, inquiries: inquiry.mineOf(account.id), apply: apply.statusOf(account.id), unread: notify.listFor(account.id).unread };
+    if (!account.discordId) return out;
+    const guild = await mainGuild();
+    const list = store.getPurchases(null, { limit: 1e6, buyerId: account.discordId });
+    for (const x of list) {
+        out.totals.count += 1;
+        out.totals.spent += x.spent || 0;
+        out.totals.robux += x.robux || 0;
+    }
+    out.purchases = list.slice(0, 30).map((x) => {
+        const sm = guild && x.sellerId ? guild.members.cache.get(x.sellerId) : null;
+        return { code: x.code || x.id, kind: x.kind, item: x.item, qty: x.qty, spent: x.spent, robux: x.robux, ts: x.ts, seller: sm ? sm.displayName : null };
+    });
+    const member = guild ? guild.members.cache.get(account.discordId) || (await guild.members.fetch(account.discordId).catch(() => null)) : null;
+    if (member) {
+        const t = TIER_ROLES.find((r) => member.roles.cache.has(r.id));
+        if (t) out.grade = { name: t.name, c1: t.c1, c2: t.c2, text: t.text };
+        out.joined = member.joinedTimestamp || null;
+    }
+    return out;
+}
+
 async function showcase() {
     if (showcaseCache.data && Date.now() - showcaseCache.ts < 60 * 1000) return showcaseCache.data;
     if (!client) return { guild: null, stats: null, reviews: [] };
     const ch = client.channels.cache.get(REVIEW_CHANNEL_ID) || (await client.channels.fetch(REVIEW_CHANNEL_ID).catch(() => null));
-    const guild = (ch && ch.guild) || [...client.guilds.cache.values()].sort((a, b) => b.memberCount - a.memberCount)[0] || null;
+    const guild = await mainGuild();
     let stats = null;
     if (guild) {
         const all = store.getPurchases(guild.id, { limit: 1e9 });
         const week = Date.now() - 7 * 24 * 60 * 60 * 1000;
-        // 역할 인원을 정확히 세려고 멤버 목록을 10분마다 새로 받아요
-        if (Date.now() - membersFetchedTs > 10 * 60 * 1000) {
-            membersFetchedTs = Date.now();
-            await guild.members.fetch().catch(() => null);
-        }
+        await refreshMembers(guild);
         const role = guild.roles.cache.get(BUYER_ROLE_ID);
         // 실시간 거래 알림용 최근 거래 (이름은 가리고, 금액은 안 보여줘요)
         var recent = all.slice(0, 12).map((x) => {
@@ -928,6 +1000,20 @@ async function handle(req, res) {
             return send(res, 200, { guild: null, stats: null, reviews: [] });
         }
     }
+    if (p === '/api/public/sellers' && req.method === 'GET') {
+        try {
+            const list = await sellersPublic();
+            return send(res, 200, { sellers: list.map(({ recent, ...rest }) => rest) });
+        } catch (e) {
+            console.error('[판매자 프로필] 오류:', e.message);
+            return send(res, 200, { sellers: [] });
+        }
+    }
+    const sm = p.match(/^\/api\/public\/sellers\/(\d{2,25})$/);
+    if (sm && req.method === 'GET') {
+        const one = (await sellersPublic().catch(() => [])).find((x) => x.id === sm[1]);
+        return one ? send(res, 200, { seller: one }) : send(res, 404, { error: '판매자를 찾을 수 없어요.' });
+    }
     if (p.startsWith('/api/auth/')) return handleAuth(req, res, p);
 
     if (p.startsWith('/api/')) {
@@ -944,6 +1030,10 @@ async function handle(req, res) {
 
         const applyCtx = { send, getIp, logEvent, client };
         if (p === '/api/apply' || p.startsWith('/api/apply/')) return apply.handleUser(req, res, p, account, applyCtx);
+        if (p === '/api/me/summary' && req.method === 'GET') return send(res, 200, await mySummary(account));
+        if (p === '/api/notifications' || p.startsWith('/api/notifications/') || p.startsWith('/api/admin/notices')) {
+            return notify.handle(req, res, p, account, { send, isAdmin, logEvent, broadcast: inquiry.broadcastAll });
+        }
         if (p === '/api/inquiry' || p.startsWith('/api/inquiry/') || p === '/api/admin/inquiries') {
             return inquiry.handle(req, res, p, account, { ...applyCtx, isAdmin, baseUrl });
         }
