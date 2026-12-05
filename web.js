@@ -12,6 +12,7 @@
 //   (권장) APPLY_KEY / (선택) APPLY_CHANNEL_ID : 진행자 신청 (apply.js 맨 위 설명 참고)
 //   (선택) SUPPORT_CHANNEL_ID : 새 문의 알림 채널 (inquiry.js 참고)
 //   RESEND_API_KEY / MAIL_FROM : 회원가입 이메일 인증·비밀번호 찾기 메일 (mailer.js 참고)
+//   ROBLOX_GROUP_ID / ROBLOX_API_KEY : 그룹 가입일(14일) 확인 (robloxGroup.js 참고)
 
 const http = require('http');
 const crypto = require('crypto');
@@ -27,6 +28,8 @@ const inquiry = require('./inquiry');
 const mailer = require('./mailer');
 const { REVIEW_CHANNEL_ID } = require('./reviewReminder');
 const notify = require('./notify');
+const robloxGroup = require('./robloxGroup');
+const groupHits = new Map(); // ip -> [ts] (그룹 확인 너무 자주 못 하게)
 const { TIER_ROLES } = require('./roles');
 const SELLER_ROLE_ID = '1456747541348749342'; // 판매자 역할 (판매자 프로필에 나오는 사람)
 
@@ -1014,6 +1017,22 @@ async function handle(req, res) {
         } catch (e) {
             console.error('[첫 화면] 서버 정보 오류:', e.message);
             return send(res, 200, { guild: null, stats: null, reviews: [] });
+        }
+    }
+    if (p === '/api/public/group-check' && req.method === 'GET') {
+        const ip = getIp(req);
+        const now = Date.now();
+        const hits = (groupHits.get(ip) || []).filter((t) => t > now - 60 * 1000);
+        if (hits.length >= 15) return send(res, 429, { status: 'error', error: '너무 자주 확인하고 있어요. 1분 뒤에 다시 해 주세요.' });
+        hits.push(now);
+        groupHits.set(ip, hits);
+        if (groupHits.size > 5000) groupHits.clear();
+        try {
+            const r = await robloxGroup.check(new URL(req.url, 'http://x').searchParams.get('name'));
+            return send(res, r.status === 'ok' ? 200 : r.status === 'bad' ? 400 : r.status === 'notfound' ? 404 : 503, r);
+        } catch (e) {
+            console.error('[그룹 확인] 오류:', e.message);
+            return send(res, 503, { status: 'error', error: e.message && /[가-힣]/.test(e.message) ? e.message : '지금은 확인할 수 없어요. 잠시 후 다시 해 주세요.' });
         }
     }
     if (p === '/api/public/sellers' && req.method === 'GET') {
