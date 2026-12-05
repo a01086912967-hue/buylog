@@ -597,6 +597,15 @@ input[type=email]:disabled { background: var(--soft3); color: var(--muted); }
 .sdlist { list-style: none; padding: 0; margin: 18px 0 0; display: flex; flex-direction: column; gap: 10px; }
 .sdlist li { display: flex; align-items: center; gap: 10px; background: #fff; border-radius: 16px; padding: 13px 16px; font-weight: 600; font-size: 14.5px; color: var(--text2); box-shadow: 0 2px 10px rgba(27,43,68,.04); }
 .sdlist svg.i { color: var(--blue); margin: 0; }
+.tick { position: fixed; left: 20px; bottom: 24px; z-index: 55; display: flex; align-items: center; gap: 12px; max-width: min(380px, calc(100vw - 110px)); background: rgba(255,255,255,.95); backdrop-filter: blur(10px);
+  border-radius: 20px; padding: 10px 28px 10px 10px; box-shadow: 0 14px 36px rgba(27,43,68,.16); font-size: 14px; color: var(--text2); line-height: 1.4;
+  opacity: 0; transform: translateY(18px) scale(.96); pointer-events: none; transition: opacity .4s ease, transform .55s var(--spring); }
+.tick.on { opacity: 1; transform: none; pointer-events: auto; }
+.tick img { width: 40px; height: 40px; border-radius: 50%; background: var(--soft); flex: none; }
+.tick b { color: var(--navy); } .tick b.hl { color: var(--blue-d); }
+.tick span { display: block; font-size: 12px; color: var(--muted2); margin-top: 2px; }
+.tick .tdot { position: absolute; top: 10px; right: 10px; width: 8px; height: 8px; border-radius: 50%; background: #22A66C; box-shadow: 0 0 0 3px rgba(34,166,108,.18); }
+@media (max-width: 600px) { .tick { left: 12px; bottom: 16px; font-size: 13px; padding: 8px 14px 8px 8px; } .tick img { width: 34px; height: 34px; } }
 @keyframes shimmer { to { transform: translateX(100%); } }
 @keyframes rowin { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @keyframes fadeout { to { opacity: 0; } }
@@ -889,7 +898,7 @@ function renderLanding(app) {
     <section class="sauth" id="authsec"><div><h2>대시보드</h2><p class="muted">판매자·관리자는 로그인해서 서버를 관리해요.</p>
       <ul class="sdlist"><li>${ic('ticket', 18)}티켓 패널·양식 설정</li><li>${ic('receipt', 18)}구매 기록과 대화 기록 확인</li><li>${ic('chart', 18)}최근 7일·전체 서버 통계</li><li>${ic('chat', 18)}자동응답, 환영·퇴장 메시지</li><li>${ic('badge', 18)}진행자 신청과 1:1 상담 관리</li></ul></div>${authCard()}</section>
     ${footerHtml()}`;
-  bindAuth(); startTimer(); pwCheck(); countUp(app); startReviews();
+  bindAuth(); startTimer(); pwCheck(); countUp(app); startReviews(); startTicker();
   if (!sc || Date.now() - (state.showcaseTs || 0) > 60000) loadShowcase();
 }
 function reviewsHtml(sc) {
@@ -907,6 +916,26 @@ async function loadShowcase() {
     // 새 후기만 바꿔 끼워요 (보고 있는 위치는 그대로)
     const t = $('#rvtrack'), left = t.scrollLeft; t.innerHTML = reviewsHtml(r); t.scrollLeft = left; drawDots();
   } catch (_) {}
+}
+// ----- 실시간 거래 알림 (왼쪽 아래에 하나씩 떠요) -----
+let tkTimer = null, tkIdx = 0;
+function startTicker() {
+  clearTimeout(tkTimer);
+  if (!$('#tick')) document.body.insertAdjacentHTML('beforeend', '<div id="tick" class="tick" aria-live="polite"></div>');
+  const kindLabel = { robux: '로벅스', ingame: '인게임', etc: '기타' };
+  const show = () => {
+    const el = $('#tick'), list = (state.showcase && state.showcase.recent) || [];
+    if (!el) return;
+    if (state.me || !list.length || document.visibilityState !== 'visible') { el.classList.remove('on'); tkTimer = setTimeout(show, 5000); return; }
+    const r = list[tkIdx++ % list.length];
+    el.classList.remove('on');
+    setTimeout(() => {
+      el.innerHTML = `<img src="${esc(r.avatar || AVATAR)}" alt=""><div><b>${esc(r.name)}</b>님이 <b class="hl">${esc(r.what)}</b> 구매 완료<span>${kindLabel[r.kind] || ''} · ${fmtAgo(r.ts)}</span></div><i class="tdot"></i>`;
+      el.classList.add('on');
+    }, 450);
+    tkTimer = setTimeout(() => { el.classList.remove('on'); tkTimer = setTimeout(show, 2600); }, 5600);
+  };
+  tkTimer = setTimeout(show, 2500);
 }
 let rvTimer = null, rvPoll = null;
 function startReviews() {
