@@ -48,6 +48,7 @@ function defaultResponder() {
         trigger: '',
         match: 'exact', // exact | startsWith | contains
         response: '',
+        image: '', // 같이 보낼 사진 주소 (선택)
         embed: false,
         color: DEFAULT_COLOR,
         reply: true,
@@ -111,13 +112,14 @@ function sanitizeCommunity(input, guild) {
                 trigger: str(r && r.trigger, 100).trim(),
                 match: ['exact', 'startsWith', 'contains'].includes(r && r.match) ? r.match : 'exact',
                 response: str(r && r.response, 2000),
+                image: url(r && r.image),
                 embed: bool(r && r.embed),
                 color: hex(r && r.color, DEFAULT_COLOR),
                 reply: r && r.reply === undefined ? true : bool(r && r.reply),
                 deleteTrigger: bool(r && r.deleteTrigger),
             };
         })
-        .filter((r) => r.trigger && r.response.trim());
+        .filter((r) => r.trigger && (r.response.trim() || r.image));
  
     return { welcome: msg('welcome', input && input.welcome), leave: msg('leave', input && input.leave), responders };
 }
@@ -239,12 +241,17 @@ async function handleMessage(message) {
         const vars = varsFor(message.author, message.guild, null);
         const body = fillVars(r.response, vars).slice(0, 4000);
         const payload = { allowedMentions: { users: [message.author.id], roles: [], parse: [], repliedUser: false } };
+        const color = parseInt(hex(r.color, DEFAULT_COLOR).slice(1), 16);
+        const image = url(r.image);
         if (r.embed) {
-            payload.embeds = [
-                new EmbedBuilder().setColor(parseInt(hex(r.color, DEFAULT_COLOR).slice(1), 16)).setDescription(body.slice(0, 4000)),
-            ];
+            const e = new EmbedBuilder().setColor(color);
+            if (body.trim()) e.setDescription(body.slice(0, 4000));
+            if (image) e.setImage(image);
+            payload.embeds = [e];
         } else {
-            payload.content = body.slice(0, 2000);
+            if (body.trim()) payload.content = body.slice(0, 2000);
+            // 일반 글일 때는 사진만 담은 상자를 아래에 붙여요 (링크 글자가 안 보이게)
+            if (image) payload.embeds = [new EmbedBuilder().setColor(color).setImage(image)];
         }
         try {
             if (r.reply && !r.deleteTrigger) await message.reply(payload);
@@ -269,4 +276,3 @@ function init(client) {
 }
  
 module.exports = { init, onJoin, handleMessage, preview, loadCommunity, sanitizeCommunity, defaultCommunity, defaultResponder };
- 
