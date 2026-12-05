@@ -26,6 +26,7 @@ const {
     fetchRobloxAvatar,
     fetchBuffer
 } = require('./purchaseCard');
+const calcCommand = require('./calcCommand');
 
 // TOKEN 또는 DISCORD_TOKEN 환경변수 모두 인식
 const store = require('./store');
@@ -535,6 +536,7 @@ client.once('ready', async () => {
     await client.application.commands.create(backupCommand);
     await client.application.commands.create(panelCommand);
     await client.application.commands.create(removeReactionCommand);
+    for (const c of calcCommand.commands()) await client.application.commands.create(c);
     console.log('슬래시 명령어 등록 완료');
 
     // 티켓 / 퇴장 메시지 + 웹 대시보드 시작
@@ -564,6 +566,9 @@ client.once('ready', async () => {
 });
 
 client.on('interactionCreate', async interaction => {
+
+    // /가격 · /로벅스 계산기 (DM·그룹 DM에서도 동작 - 맨 먼저 처리해요)
+    if (await calcCommand.handle(interaction, { roleId: CALCULATOR_ROLE_ID, isAdmin, getGuildIconBuf, color: LIGHT_PINK_COLOR }).catch((e) => { console.error('[계산기] 오류:', e); return true; })) return;
 
     // 티켓 (패널 버튼·선택기 / 양식 / 닫기 / 다시 열기 / 삭제) - 대시보드에서 설정한 대로 동작
     if (await tickets.handleInteraction(interaction)) return;
