@@ -14,6 +14,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const store = require('./store');
+const notify = require('./notify');
 
 const DIR = path.join(store.DATA_DIR, 'applications');
 const FILES = path.join(DIR, 'files');
@@ -494,6 +495,14 @@ async function handleAdmin(req, res, sub, account, ctx) {
         app.reviewedBy = account.discordName || account.username || account.id;
         save();
         logEvent(req, 'action', account, { detail: `진행자 신청 ${app.realName}: ${before} → ${b.status}` });
+        if (before !== b.status && b.status !== 'pending') {
+            notify.push(app.accountId, {
+                type: 'apply',
+                title: b.status === 'approved' ? '진행자 신청이 승인됐어요' : '진행자 신청 결과가 나왔어요',
+                body: b.status === 'approved' ? '함께하게 되어 반가워요! 운영진이 곧 안내해 드릴게요.' : app.reviewNote || '아쉽지만 이번에는 함께하기 어려워요.',
+                link: '#/apply',
+            });
+        }
         if (b.notify !== false && b.status !== 'pending' && before !== b.status && client) {
             const msg =
                 b.status === 'approved'
@@ -535,4 +544,4 @@ function cleanup() {
 init();
 setInterval(cleanup, 30 * 60 * 1000).unref();
 
-module.exports = { handleUser, handleAdmin, CATS, EXP, __test: { sniff, ivAt } };
+module.exports = { handleUser, handleAdmin, CATS, EXP, statusOf: (accountId) => { const a = activeOf(accountId) || latestOf(accountId); return a ? { status: a.status, ts: a.ts, reviewedTs: a.reviewedTs || null } : null; }, __test: { sniff, ivAt } };
