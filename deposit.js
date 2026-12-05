@@ -71,12 +71,12 @@ function card(info, sellerName, o) {
         type: 17,
         accent_color: ACCENT,
         components: [
-            { type: 10, content: `## 입금 안내\n-# SODDU SHOP · 판매자 ${sellerName}${o.item ? ` · ${o.item}` : ''}\n**${sellerName}** 님의 저장된 입금 안내 정보예요.` },
+            { type: 10, content: `## 입금 안내\n\`${sellerName}\` 님의 저장된 입금 안내 정보예요.${o.item ? `\n-# ${o.item}` : ''}` },
             { type: 14, divider: true, spacing: 1 },
             { type: 10, content: lines.join('\n') },
             { type: 14, divider: true, spacing: 1 },
             { type: 10, content: noteOf(info).split('\n').filter(Boolean).map((l) => `> ${l}`).join('\n') },
-            { type: 10, content: '-# SODDU SHOP 공식 입금 안내 · 본인 명의 계좌로만 입금해 주세요 · sodx.shop' },
+            { type: 10, content: '-# 본인 명의 계좌로만 입금해 주세요.' },
             {
                 type: 1,
                 components: [
@@ -351,7 +351,7 @@ async function handle(interaction, { canUse }) {
             flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
             components: [
                 { type: 10, content: '저장했어요. 이제 `/입금안내` 를 쓰면 아래처럼 나가요.' },
-                card(db[interaction.user.id], interaction.user.globalName || interaction.user.username, { sellerId: interaction.user.id, amount: 19000, item: '미리보기' }),
+                card(db[interaction.user.id], interaction.user.username, { sellerId: interaction.user.id, amount: 19000, item: '미리보기' }),
             ],
         });
         return true;
@@ -360,7 +360,7 @@ async function handle(interaction, { canUse }) {
     if (!interaction.isChatInputCommand() || !['입금안내', '입금수정'].includes(interaction.commandName)) return false;
     const { ok } = await canUse(interaction);
     if (!ok) {
-        await interaction.reply({ content: '이 명령어는 SODDU SHOP 판매자만 쓸 수 있어요.', flags: MessageFlags.Ephemeral }).catch(() => {});
+        await interaction.reply({ content: '이 명령어는 판매자만 쓸 수 있어요.', flags: MessageFlags.Ephemeral }).catch(() => {});
         return true;
     }
     const info = getInfo(interaction.user.id);
@@ -393,7 +393,7 @@ async function handle(interaction, { canUse }) {
     const item = clip(interaction.options.getString('상품'), 40);
     await interaction.reply({
         flags: MessageFlags.IsComponentsV2,
-        components: [card(info, interaction.user.globalName || interaction.user.username, { sellerId: interaction.user.id, amount, name, item })],
+        components: [card(info, interaction.user.username, { sellerId: interaction.user.id, amount, name, item })],
         allowedMentions: { parse: [] },
     });
     return true;
