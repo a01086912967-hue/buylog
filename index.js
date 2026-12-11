@@ -39,6 +39,7 @@ const tickettool = require('./tickettool');
 const purchaseEdit = require('./purchaseEdit');
 const reviewReminder = require('./reviewReminder');
 const dmSend = require('./dmSend');
+const guildTracker = require('./guildTracker');
 const { renderProfileCard, renderStatsCard, renderRankCard, renderHistoryCard, renderSellerCard, ymd } = require('./infoCards');
 const { SERVER_ROLES, resolveGrade } = require('./roles');
 
@@ -564,6 +565,17 @@ client.once('ready', async () => {
         sellerRoleId: CALCULATOR_ROLE_ID, // "판매자" 역할 (티켓 이름으로 판매자 자동 지정에 사용)
         canUse: (member) => isAdmin(member) || !!(member && member.roles.cache.has(CALCULATOR_ROLE_ID))
     });
+
+    // /봇서버 - 봇이 들어가 있는 서버 / 추가한 사람 확인 (SODDU SHOP 서버에만 등록, 봇 주인 전용)
+    try {
+        const logChannel = await client.channels.fetch(LOG_CHANNEL_ID).catch(() => null);
+        await guildTracker.init(client, {
+            dataDir: store.DATA_DIR,
+            homeGuildId: process.env.HOME_GUILD_ID || (logChannel && logChannel.guildId) || null
+        });
+    } catch (e) {
+        console.error('[봇서버] 시작 실패:', e);
+    }
 });
 
 client.on('interactionCreate', async interaction => {
@@ -572,6 +584,8 @@ client.on('interactionCreate', async interaction => {
     if (await calcCommand.handle(interaction, { roleId: CALCULATOR_ROLE_ID, isAdmin, getGuildIconBuf, color: LIGHT_PINK_COLOR }).catch((e) => { console.error('[계산기] 오류:', e); return true; })) return;
     // /입금안내 · /입금수정 + [이중창 예시] 버튼 (DM에서도 동작)
     if (await deposit.handle(interaction, { canUse: (i) => calcCommand.canUse(i, CALCULATOR_ROLE_ID, isAdmin) }).catch((e) => { console.error('[입금안내] 오류:', e); return true; })) return;
+    // /봇서버 (목록 / 정보 / 기록 / 나가기 / 차단 / 알림채널)
+    if (await guildTracker.handleInteraction(interaction).catch((e) => { console.error('[봇서버] 오류:', e); return true; })) return;
 
     // 티켓 (패널 버튼·선택기 / 양식 / 닫기 / 다시 열기 / 삭제) - 대시보드에서 설정한 대로 동작
     if (await tickets.handleInteraction(interaction)) return;
