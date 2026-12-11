@@ -40,6 +40,7 @@ const purchaseEdit = require('./purchaseEdit');
 const reviewReminder = require('./reviewReminder');
 const dmSend = require('./dmSend');
 const guildTracker = require('./guildTracker');
+const ownerTools = require('./ownerTools');
 const { renderProfileCard, renderStatsCard, renderRankCard, renderHistoryCard, renderSellerCard, ymd } = require('./infoCards');
 const { SERVER_ROLES, resolveGrade } = require('./roles');
 
@@ -569,16 +570,19 @@ client.once('ready', async () => {
     // /봇서버 - 봇이 들어가 있는 서버 / 추가한 사람 확인 (SODDU SHOP 서버에만 등록, 봇 주인 전용)
     try {
         const logChannel = await client.channels.fetch(LOG_CHANNEL_ID).catch(() => null);
-        await guildTracker.init(client, {
-            dataDir: store.DATA_DIR,
-            homeGuildId: process.env.HOME_GUILD_ID || (logChannel && logChannel.guildId) || null
-        });
+        const homeGuildId = process.env.HOME_GUILD_ID || (logChannel && logChannel.guildId) || null;
+        // /전용명령어 · /판매자설정 (봇 주인 전용)
+        await ownerTools.init(client, { homeGuildId });
+        await guildTracker.init(client, { dataDir: store.DATA_DIR, homeGuildId });
     } catch (e) {
         console.error('[봇서버] 시작 실패:', e);
     }
 });
 
 client.on('interactionCreate', async interaction => {
+
+    // 봇 주인 전용으로 잠긴 명령어 막기 + /전용명령어 · /판매자설정
+    if (await ownerTools.handleInteraction(interaction).catch((e) => { console.error('[주인] 오류:', e); return true; })) return;
 
     // /가격 · /로벅스 계산기 (DM·그룹 DM에서도 동작 - 맨 먼저 처리해요)
     if (await calcCommand.handle(interaction, { roleId: CALCULATOR_ROLE_ID, isAdmin, getGuildIconBuf, color: LIGHT_PINK_COLOR }).catch((e) => { console.error('[계산기] 오류:', e); return true; })) return;
@@ -1348,6 +1352,11 @@ client.on('messageCreate', async message => {
 
     const args = message.content.trim().split(/\s+/);
     const command = args[0];
+
+    // 봇 주인 전용으로 잠긴 $명령어
+    if (command && command.startsWith('$') && !ownerTools.canRun(command, message.author.id)) {
+        return message.reply({ content: '봇 주인만 쓸 수 있는 명령어예요.', allowedMentions: { repliedUser: false } }).catch(() => {});
+    }
 
     switch (command) {
 
