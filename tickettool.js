@@ -16,6 +16,7 @@ const {
     ChannelType
 } = require('discord.js');
 const store = require('./store');
+const ownerTools = require('./ownerTools');
 
 // ---------- 설정 ----------
 // 티켓툴 봇 ID (기존 Ticket Tool + 이름이 같은 새 Ticket Tool 봇. 프리미엄/커스텀 봇이면 여기에 추가)
@@ -25,9 +26,7 @@ const PANEL_WINDOW_MS = 5 * 60 * 1000;               // 채널이 만들어진 �
 const COLLECT_DELAY_MS = 4000;                       // 티켓툴이 환영 메시지·양식 답변을 보낼 때까지 기다리기
 // 채널 이름 / 카테고리 이름에 이 단어가 있으면 패널을 만들지 않아요 (문의 티켓 등)
 const SKIP_KEYWORDS = ['문의', '신고', '셀러', '지원', 'support', 'report', 'closed'];
-// 판매자 이름 → 디스코드 유저 ID (비워두면 "판매자" 역할을 가진 사람의 닉네임/아이디로 자동으로 찾아요)
-// 예: { '라프': '123456789012345678' }
-const SELLER_MAP = {};
+// 판매자 이름 → 디스코드 유저 ID 는 이제 /판매자설정 명령어로 관리해요 (ownerTools.js)
 const PANEL_COLOR = 0xA9D8FF;
 const DONE_COLOR = 0x7BD88F;
 const FLAG_V2 = 1 << 15;
@@ -153,7 +152,8 @@ async function sellerMembers(guild) {
 
 function findSellerByName(text, sellers) {
     const t = norm(text);
-    for (const [name, id] of Object.entries(SELLER_MAP)) if (t.includes(norm(name))) return id;
+    const mapped = ownerTools.findSeller(text); // /판매자설정 목록 먼저
+    if (mapped) return mapped;
     let best = null, bestLen = 0;
     for (const m of sellers.values()) {
         for (const n of [m.nickname, m.user.globalName, m.user.username, m.displayName]) {
@@ -201,9 +201,11 @@ async function gatherFromChannel(channel) {
     if (!d.buyerId && memberOws.length) d.buyerId = memberOws[0].id;
     if (!d.buyerId && channel.topic) d.buyerId = (channel.topic.match(/(\d{17,20})/) || [])[1] || null;
 
-    // 판매자: 티켓 이름 → 카테고리 이름 → 티켓툴 메시지 내용 (예: "라프" 티켓 → 라프)
+    // 판매자: 카테고리 이름(/판매자설정 목록) → 티켓 이름 → 카테고리 이름(닉네임) → 티켓툴 메시지 내용
+    // 예: "라프" 카테고리에 열린 티켓 → 판매자 라프 (잘못 잡히면 [정보 수정]에서 바꾸면 돼요)
     const parentName = (channel.parent && channel.parent.name) || '';
-    const nameSeller = findSellerByName(channel.name, sellers) || findSellerByName(parentName, sellers) || findSellerByName(allText, sellers);
+    const nameSeller = ownerTools.findSeller(parentName) || ownerTools.findSeller(channel.name)
+        || findSellerByName(channel.name, sellers) || findSellerByName(parentName, sellers) || findSellerByName(allText, sellers);
     if (nameSeller) d.sellerId = nameSeller;
     if (d.sellerId === d.buyerId) d.sellerId = null;
 
