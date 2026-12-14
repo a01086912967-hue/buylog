@@ -1028,36 +1028,137 @@ async function onCommand(i) {
         } catch (e) {
             return i.editReply(`❌ 파일을 읽지 못했어요: ${e.message}`);
         }
-        let nl = 0, nu = 0;
         if (!data || (!data.license_db && !data.user_licenses)) return i.editReply('❌ seller_data.json 이 아닌 것 같아요. 예전 셀러 봇의 /데이터내보내기 로 받은 파일을 올려 주세요.');
-        for (const [k, v] of Object.entries(data.license_db || {})) {
-            db.licenses[k] = { days: v.days, media: v.media, used: !!v.used, userId: v.user_id ? String(v.user_id) : null, expiresAt: pyTime(v.expires_at) };
-            nl++;
-        }
-        for (const [uid, v] of Object.entries(data.user_licenses || {})) {
-            const exp = pyTime(v.expires_at);
-            if (!exp) continue;
-            db.users[String(uid)] = { media: v.media, guildId: String(v.guild_id || i.guild.id), code: v.code, expiresAt: exp };
-            nu++;
-        }
-        for (const m of ['discord', 'openchat']) {
-            if (pr && pr[m]) for (const [d, p] of Object.entries(pr[m])) db.prices[m][d] = Number(p);
-            if (sl && sl[m]) db.slots[m] = { total: Number(sl[m].total ?? db.slots[m].total), used: Number(sl[m].used ?? db.slots[m].used) };
-        }
-        if (typeof data.is_recruiting === 'boolean') apply.setRecruit({ mode: data.is_recruiting ? 'open' : 'closed', start: null, end: null });
-        let nt = 0;
-        if (tb && tb.users) {
-            for (const [uid, hist] of Object.entries(tb.users)) {
-                toby.users[uid] = hist;
-                nt++;
-            }
-            for (const id of tb.msg_ids || []) rememberId(String(id));
-            saveToby();
-        }
-        save();
-        scheduleRefresh();
-        return i.editReply(`✅ 가져오기 완료\n• 라이센스 코드 ${nl}개\n• 사용 중인 진행자 ${nu}명 (만료되면 이 봇이 역할을 회수해요)\n• 모집 상태: ${data.is_recruiting ? '모집 중' : '닫힘'}${pr ? '\n• 가격' : ''}${sl ? '\n• 자리' : ''}${tb ? `\n• 토비 기억 ${nt}명` : ''}\n\n-# 예전 셀러 봇은 이제 꺼 주세요. 둘 다 켜져 있으면 만료 알림이 두 번 가요.`);
+        const r = await importData(i.guild, { data, pr, sl, tb });
+        return i.editReply(`✅ 가져오기 완료\n${r}\n\n-# 예전 셀러 봇은 이제 꺼 주세요. 둘 다 켜져 있으면 만료 알림이 두 번 가요.`);
     }
+}
+
+
+// ==================== 예전 셀러 봇 데이터 가져오기 ====================
+// 예전 셀러 봇이 로그 채널에 "[SELLER_EXPORT v1]" 메시지로 파일을 올리면 자동으로 가져와요.
+const EXPORT_MARK = '[SELLER_EXPORT v1]';
+async function importData(guild, { data, pr, sl, tb }, { full = false } = {}) {
+    const lines = [];
+    let nl = 0, nu = 0;
+    for (const [k, v] of Object.entries(data.license_db || {})) {
+        db.licenses[k] = { days: v.days, media: v.media, used: !!v.used, userId: v.user_id ? String(v.user_id) : null, expiresAt: pyTime(v.expires_at) };
+        nl++;
+    }
+    for (const [uid, v] of Object.entries(data.user_licenses || {})) {
+        const exp = pyTime(v.expires_at);
+        if (!exp) continue;
+        db.users[String(uid)] = { media: v.media, guildId: String(v.guild_id || (guild && guild.id)), code: v.code, expiresAt: exp };
+        nu++;
+    }
+    lines.push(`• 라이센스 코드 ${nl}개`, `• 사용 중인 진행자 ${nu}명 (만료되면 이 봇이 역할을 회수해요)`);
+    for (const m of ['discord', 'openchat']) {
+        if (pr && pr[m]) for (const [d, p] of Object.entries(pr[m])) db.prices[m][d] = Number(p);
+        if (sl && sl[m]) db.slots[m] = { total: Number(sl[m].total ?? db.slots[m].total), used: Number(sl[m].used ?? db.slots[m].used) };
+    }
+    if (pr) lines.push('• 가격');
+    if (sl) lines.push(`• 자리 (디스코드 ${slotText('discord')} · 오픈채팅 ${slotText('openchat')})`);
+    if (typeof data.is_recruiting === 'boolean') {
+        apply.setRecruit({ mode: data.is_recruiting ? 'open' : 'closed', start: null, end: null });
+        lines.push(`• 모집 상태: ${data.is_recruiting ? '모집 중' : '닫힘'}`);
+    }
+    if (tb && tb.users) {
+        let nt = 0;
+        for (const [uid, hist] of Object.entries(tb.users)) {
+            toby.users[uid] = hist;
+            nt++;
+        }
+        for (const id of tb.msg_ids || []) rememberId(String(id));
+        saveToby();
+        lines.push(`• 토비 기억 ${nt}명`);
+    }
+    save();
+
+    if (full && guild) {
+        // 열려 있던 신청 티켓 이어받기
+        let nt = 0;
+        for (const [cid, v] of Object.entries(data.user_ticket_state || {})) {
+            const channel = await guild.channels.fetch(cid).catch(() => null);
+            if (!channel) continue;
+            await channel.permissionOverwrites
+                .edit(client.user.id, { ViewChannel: true, SendMessages: true, AttachFiles: true, EmbedLinks: true, ReadMessageHistory: true, ManageChannels: true })
+                .catch(() => {});
+            const st = {
+                userId: String(v.user_id), media: v.media || 'discord', agreed: !!v.agreed, submitCount: v.submit_count || 0, infoApproved: !!v.info_approved,
+                needsStock: !!v.needs_stock_proof, days: v.days || null, price: v.price || null, awaitingDual: !!v.awaiting_dual_window, dualAttempts: v.dual_attempts || 0, panelMessageId: null,
+            };
+            db.tickets[cid] = st;
+            const panelCh = guild.channels.cache.get(ADMIN_PANEL_CHANNEL_ID) || (await guild.channels.fetch(ADMIN_PANEL_CHANNEL_ID).catch(() => null));
+            if (panelCh) {
+                const pm = await panelCh.send({
+                    embeds: [new EmbedBuilder().setTitle('관리자 제어 패널 (이어받은 티켓)').setColor(0x34495e).setDescription(
+                        `**신청자**: <@${st.userId}> (${st.userId})\n**신청 매체**: ${MEDIA_LABEL[st.media]}\n**티켓 채널**: ${channel}\n**진행 상태**: ${st.days ? `기간 선택 완료 (${st.days}일 / ${won(st.price)})` : st.infoApproved ? '개인정보 승인 완료, 기간 선택 대기' : st.agreed ? `인증 자료 제출 ${st.submitCount}건` : '동의 대기'}`
+                    )],
+                    components: adminRows(cid),
+                    allowedMentions: { parse: [] },
+                }).catch(() => null);
+                if (pm) st.panelMessageId = pm.id;
+            }
+            const note = { content: `-# 이 티켓은 이제 ${client.user} 봇이 이어서 처리해요. 하던 대로 진행해 주세요.`, allowedMentions: { parse: [] } };
+            if (st.infoApproved && !st.days) {
+                note.components = [new ActionRowBuilder().addComponents(
+                    pricesOf(st.media).slice(0, 5).map(([d, p]) => new ButtonBuilder().setCustomId(`slr_period:${cid}:${d}`).setLabel(`${d}일 · ${won(p)}`).setStyle(ButtonStyle.Primary))
+                )];
+                note.content += '\n이용 기간을 아래에서 다시 골라 주세요.';
+            }
+            await channel.send(note).catch(() => {});
+            nt++;
+        }
+        if (nt) lines.push(`• 진행 중인 티켓 ${nt}개 이어받음`);
+
+        // 예전 패널이 있던 채널에 새 패널 올리기
+        const chans = [...new Set((data.menu_messages || []).map((p) => String(p[0])))];
+        let np = 0;
+        for (const chId of chans) {
+            if (db.menus.some((p) => String(p[0]) === chId)) continue;
+            const ch = await guild.channels.fetch(chId).catch(() => null);
+            if (!ch) continue;
+            const msg = await ch.send(mainPayload()).catch(() => null);
+            if (msg) {
+                db.menus.push([msg.channelId, msg.id]);
+                np++;
+            }
+        }
+        if (np) lines.push(`• 진행자 신청 센터 패널 ${np}개 새로 올림`);
+        save();
+    }
+    scheduleRefresh();
+    return lines.join('\n');
+}
+
+async function autoImport(message) {
+    if (!message.author || !message.author.bot || message.author.id === client.user.id) return;
+    if (message.channelId !== LOG_CHANNEL_ID || !(message.content || '').startsWith(EXPORT_MARK)) return;
+    db.importedFrom = db.importedFrom || [];
+    if (db.importedFrom.includes(message.id)) return;
+    db.importedFrom.push(message.id);
+    save();
+    const get = async (name) => {
+        const a = [...message.attachments.values()].find((x) => x.name === name);
+        return a ? JSON.parse(await (await fetch(a.url)).text()) : null;
+    };
+    try {
+        const [data, pr, sl, tb] = await Promise.all([get('seller_data.json'), get('prices.json'), get('slots.json'), get('toby_memory.json')]);
+        if (!data) throw new Error('seller_data.json 이 없어요');
+        const r = await importData(message.guild, { data, pr, sl, tb }, { full: true });
+        console.log('[셀러] 예전 셀러 봇 데이터를 자동으로 가져왔어요.');
+        await message.reply({ content: `**구매로그 봇으로 옮기기 완료**\n${r}`, allowedMentions: { parse: [] } }).catch(() => {});
+    } catch (e) {
+        console.error('[셀러] 자동 가져오기 실패:', e);
+        await message.reply({ content: `자동 가져오기에 실패했어요: ${e.message}\n\`/셀러데이터가져오기\`로 직접 올려 주세요.`, allowedMentions: { parse: [] } }).catch(() => {});
+    }
+}
+async function scanExports() {
+    const ch = await client.channels.fetch(LOG_CHANNEL_ID).catch(() => null);
+    if (!ch || !ch.messages) return;
+    const msgs = await ch.messages.fetch({ limit: 50 }).catch(() => null);
+    if (!msgs) return;
+    for (const m of [...msgs.values()].reverse()) await autoImport(m);
 }
 
 // ==================== interactionCreate ====================
@@ -1146,6 +1247,9 @@ function init(c, opts = {}) {
     scheduleRefresh();
     setInterval(() => checkExpired().catch((e) => console.error('[셀러] 만료 확인 오류:', e.message)), 60 * 1000).unref();
     if (!process.env.OPENAI_API_KEY) console.log('[셀러] OPENAI_API_KEY 가 없어서 이중창 AI 판별 · 토비는 꺼져 있어요.');
+    // 예전 셀러 봇이 올린 데이터 자동 가져오기
+    c.on('messageCreate', (m) => autoImport(m).catch((e) => console.error('[셀러] 가져오기 오류:', e.message)));
+    scanExports().catch((e) => console.error('[셀러] 가져오기 확인 오류:', e.message));
 }
 
 module.exports = { init, commands, handle, handleMessage, mainPanel, __test: { mainPanel, slotPanel, renderSlotCard, guideEmbed, infoEmbed, db: () => db } };
