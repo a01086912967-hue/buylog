@@ -41,6 +41,7 @@ const reviewReminder = require('./reviewReminder');
 const dmSend = require('./dmSend');
 const guildTracker = require('./guildTracker');
 const ownerTools = require('./ownerTools');
+const applyPanel = require('./applyPanel'); // /진행자패널 (진행자 모집 패널)
 const { renderProfileCard, renderStatsCard, renderRankCard, renderHistoryCard, renderSellerCard, ymd } = require('./infoCards');
 const { SERVER_ROLES, resolveGrade } = require('./roles');
 
@@ -539,7 +540,7 @@ client.once('ready', async () => {
     await client.application.commands.create(backupCommand);
     await client.application.commands.create(panelCommand);
     await client.application.commands.create(removeReactionCommand);
-    for (const c of [...calcCommand.commands(), ...deposit.commands(), ...reviewReminder.commands()]) await client.application.commands.create(c);
+    for (const c of [...calcCommand.commands(), ...deposit.commands(), ...reviewReminder.commands(), ...applyPanel.commands()]) await client.application.commands.create(c);
     console.log('슬래시 명령어 등록 완료');
 
     // 티켓 / 퇴장 메시지 + 웹 대시보드 시작
@@ -550,6 +551,7 @@ client.once('ready', async () => {
     // 티켓툴 티켓이 열리면 구매로그 설정 패널 자동 생성 (판매자 역할 / 관리자만 사용)
     reviewReminder.init(client, { isAdmin: (member) => !!member && isAdmin(member) }); // 후기 미작성 (역할 + DM + 멘션 채널 + 채널 숨김)
     dmSend.init({ isAdmin: (member) => !!member && isAdmin(member) }); // /dm보내기
+    applyPanel.init(client, { isAdmin: (member) => !!member && isAdmin(member) }); // /진행자패널
 
     // 구매로그 수정 (/구매로그수정, 티켓 패널 [구매로그 수정] 버튼)
     purchaseEdit.init({
@@ -590,6 +592,9 @@ client.on('interactionCreate', async interaction => {
     if (await deposit.handle(interaction, { canUse: (i) => calcCommand.canUse(i, CALCULATOR_ROLE_ID, isAdmin) }).catch((e) => { console.error('[입금안내] 오류:', e); return true; })) return;
     // /봇서버 (목록 / 정보 / 기록 / 나가기 / 차단 / 알림채널)
     if (await guildTracker.handleInteraction(interaction).catch((e) => { console.error('[봇서버] 오류:', e); return true; })) return;
+
+    // /진행자패널 + 패널 버튼 (자세히 / 내 신청 현황)
+    if (await applyPanel.handle(interaction).catch((e) => { console.error('[진행자 패널] 오류:', e); return true; })) return;
 
     // /후기관리 (점검 / 멘션 / 잠금적용 / 설정 / 상태)
     if (await reviewReminder.handleInteraction(interaction).catch((e) => { console.error('[후기관리] 오류:', e); return true; })) return;

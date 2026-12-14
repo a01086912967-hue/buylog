@@ -1656,9 +1656,21 @@ const AST = { pending: ['검토 중', 'warn'], approved: ['승인됨', 'ok'], re
 const UPK = {
   phone: { t: '전화번호 인증', i: 'phone', d: '본인 명의 휴대폰 번호가 보이는 화면', how: ['아이폰: 설정 → 전화 → 내 번호 화면을 화면 기록 또는 캡처', '안드로이드: 설정 → 휴대전화 정보 → 전화번호 화면', '또는 통신사 앱(T world, 마이 KT, U+one)의 가입 정보 화면'] },
   bank: { t: '정산 계좌 인증', i: 'bank', d: '예금주·은행·계좌번호가 보이는 은행 앱 화면', how: ['은행 앱 → 계좌 상세(계좌 정보) 화면을 화면 기록 또는 캡처', '예금주 이름이 위에 적은 본명과 같아야 해요', '잔액이나 거래 내역은 가려도 괜찮아요'] },
+  family: { t: '가족관계증명서', i: 'doc', doc: true, d: '주민등록번호 뒷자리를 비공개로 발급한 일반 증명서', how: ['정부24 또는 대법원 전자가족관계등록시스템에서 발급해요', '발급할 때 주민등록번호 뒷자리 "비공개"를 골라 주세요', '사진 또는 PDF · 발급일 7일 이내'] },
+  tax: { t: '납세증명서', i: 'receipt', doc: true, d: '홈택스(국세) 또는 정부24·위택스(지방세)에서 발급', how: ['주민등록번호 뒷자리는 비공개로 발급하거나 가려 주세요', '사진 또는 PDF · 발급일 7일 이내'] },
 };
+const DOCK = ['family', 'tax'];
+const mimeTxt = (m) => (m.startsWith('video') ? '영상' : m === 'application/pdf' ? 'PDF' : '사진');
+const toLocalInput = (ms) => (ms ? new Date(ms + 9 * 3600e3).toISOString().slice(0, 16) : '');
+const fromLocalInput = (v) => (v ? Date.parse(v + ':00+09:00') : 0);
 const fmtSize = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(b / 1024)) + 'KB');
-const newAF = () => ({ realName: '', birth: '', categories: [], experience: '', hours: '', intro: '', files: { phone: null, bank: null }, agree: { privacy: false, terms: false, age: false, truth: false }, up: {} });
+const newAF = () => ({ realName: '', birth: '', categories: [], experience: '', hours: '', intro: '', files: { phone: null, bank: null, family: null, tax: null }, serials: { family: '', tax: '' }, agree: { privacy: false, terms: false, age: false, truth: false, mask: false }, up: {} });
+function recruitLine(r) {
+  if (!r) return '';
+  if (r.state === 'open') return r.end ? `모집 중 · ${fmtT(r.end)} 마감` : '모집 중';
+  if (r.state === 'soon') return `모집 예정 · ${fmtT(r.start)} 시작`;
+  return '지금은 모집 기간이 아니에요';
+}
 
 async function pgApply(main) {
   main.innerHTML = `<h1>진행자 신청</h1><p class="muted">SODDU SHOP에서 상품을 판매하는 진행자(판매자)로 활동하고 싶다면 신청해 주세요. 운영진이 확인한 뒤 디스코드 DM으로 결과를 알려드려요.</p><div id="apw" class="gap"><div class="card">${SK(7, true)}</div></div>`;
@@ -1668,6 +1680,12 @@ async function pgApply(main) {
   state.ainfo = r;
   const a = r.application;
   if (a && !(a.status === 'rejected' && state.reapply)) return drawApplyStatus(a);
+  if (r.recruit && r.recruit.state !== 'open') {
+    $('#apw').innerHTML = `<div class="card" style="text-align:center;padding:40px 22px"><div class="feat" style="margin:0;display:block"><div class="ic" style="margin:0 auto">${ic('badge', 24)}</div></div>
+      <h2 style="margin-top:14px">${r.recruit.state === 'soon' ? '곧 모집이 시작돼요' : '지금은 모집 기간이 아니에요'}</h2>
+      <p class="muted" style="max-width:420px;margin:6px auto 0;line-height:1.6">${r.recruit.state === 'soon' ? `${fmtT(r.recruit.start)}부터 신청할 수 있어요.` : '다음 모집이 열리면 디스코드 서버 공지와 진행자 모집 패널로 알려드려요.'}</p></div>`;
+    return;
+  }
   if (!r.discord) {
     $('#apw').innerHTML = `<div class="card" style="text-align:center;padding:40px 22px"><div class="feat" style="margin:0;display:block"><div class="ic" style="margin:0 auto">${ic('badge', 24)}</div></div>
       <h2 style="margin-top:14px">디스코드 계정 연결이 필요해요</h2><p class="muted" style="max-width:420px;margin:6px auto 18px;line-height:1.6">진행자는 디스코드 서버에서 활동하기 때문에, 신청하려면 먼저 내 계정에 디스코드를 연결해야 해요.</p>
@@ -1681,30 +1699,32 @@ async function pgApply(main) {
 function drawApplyStatus(a) {
   const st = AST[a.status] || ['?', ''];
   const step = (cls, n, t, d) => `<div class="s ${cls}"><div class="dot2">${n}</div><div><b>${t}</b><div class="muted">${d}</div></div></div>`;
-  const res = a.status === 'approved' ? step('on', ic('check', 16), '승인 완료', `${fmtT(a.reviewedTs)} · 이제 SODDU SHOP 진행자예요! 운영진 안내를 확인해 주세요.`)
-    : a.status === 'rejected' ? step('bad', ic('x', 16), '이번에는 함께하기 어려워요', `${fmtT(a.reviewedTs)} · 제출한 개인정보는 ${fmtD(a.purgeTs)}에 자동으로 파기돼요.`)
+  const res = a.status === 'approved' ? step('on', ic('check', 16), '승인 완료', `${fmtT(a.reviewedTs)} · 이제 SODDU SHOP 진행자예요!${a.sellerUntil ? `<br>진행자 기간은 <b>${fmtD(a.sellerUntil)}</b>까지고, 끝나면 제출한 자료는 자동으로 파기돼요.` : ''}`)
+    : a.status === 'rejected' ? step('bad', ic('x', 16), '이번에는 함께하기 어려워요', `${fmtT(a.reviewedTs)} · 가족관계증명서·납세증명서는 바로 파기했고, 나머지 정보는 ${fmtD(a.purgeTs)}에 자동으로 파기돼요.`)
     : step('', '3', '결과 안내', '승인 또는 거절 결과를 디스코드 DM으로 알려드려요.');
-  const fileTxt = (f) => (f ? `${f.mime.startsWith('video') ? '영상' : '사진'} · ${fmtSize(f.size)} · 암호화 보관 중` : '-');
+  const fileTxt = (f) => (f ? `${mimeTxt(f.mime)} · ${fmtSize(f.size)} · 암호화 보관 중` : a.status === 'rejected' ? '파기됨' : '-');
   $('#apw').innerHTML = `<div class="cols"><div class="card"><div class="row between"><h2 style="margin:0">신청 현황</h2><span class="tag ${st[1]}">${st[0]}</span></div>
       <div class="timeline">${step('on', ic('check', 16), '신청 접수', fmtT(a.ts))}${step(a.status === 'pending' ? 'on now' : 'on', '2', '운영진 검토', a.status === 'pending' ? '제출한 자료를 확인하고 있어요. 보통 1~3일 걸려요.' : '검토를 마쳤어요.')}${res}</div>
       ${a.reviewNote ? `<div class="guide" style="margin-top:16px"><b>운영진 메모</b><br>${esc(a.reviewNote)}</div>` : ''}</div>
     <div class="card"><h2>제출한 정보</h2><dl class="dl" style="margin-top:12px"><dt>본명</dt><dd>${esc(a.realName)}</dd><dt>생년월일</dt><dd>${esc(a.birth)}</dd><dt>희망 분야</dt><dd>${a.categories.map((c) => `<span class="tag">${CATS[c] || esc(c)}</span>`).join(' ')}</dd>
-      <dt>판매 경력</dt><dd>${EXPN[a.experience] || '-'}</dd><dt>활동 시간</dt><dd>${esc(a.hours)}</dd><dt>전화번호 인증</dt><dd>${fileTxt(a.files.phone)}</dd><dt>계좌 인증</dt><dd>${fileTxt(a.files.bank)}</dd></dl>
+      <dt>판매 경력</dt><dd>${EXPN[a.experience] || '-'}</dd><dt>활동 시간</dt><dd>${esc(a.hours)}</dd><dt>전화번호 인증</dt><dd>${fileTxt(a.files.phone)}</dd><dt>계좌 인증</dt><dd>${fileTxt(a.files.bank)}</dd><dt>가족관계증명서</dt><dd>${fileTxt(a.files.family)}</dd><dt>납세증명서</dt><dd>${fileTxt(a.files.tax)}</dd></dl>
       <div class="row" style="margin-top:20px">${a.status === 'rejected' ? '<button class="btn" data-act="reapply">다시 신청하기</button>' : ''}
       <button class="btn ghost danger" data-act="apply-withdraw">${a.status === 'approved' ? '진행자 그만두고 정보 삭제' : '신청 철회하고 정보 삭제'}</button></div>
-      <p class="hint">철회하면 제출한 본명·생년월일·인증 자료가 바로 파기되고 되돌릴 수 없어요.</p></div></div>`;
+      <p class="hint">철회하면 제출한 본명·생년월일·인증 자료·서류가 바로 파기되고 되돌릴 수 없어요.</p></div></div>`;
 }
 
 function upZone(kind) {
   const k = UPK[kind], f = state.af.files[kind], u = state.af.up[kind];
+  const acc = k.doc ? 'image/*,application/pdf' : 'image/*,video/*';
   let inner;
   if (u) inner = `<div class="upv"><div class="uic" style="margin:0">${ic('upload', 22)}</div><div class="meta"><b>${esc(u.name)}</b><span class="muted">올리는 중이에요 · ${u.pct}%</span><div class="prog"><i style="width:${u.pct}%"></i></div></div></div>`;
   else if (f) {
-    const pv = f.mime.startsWith('video') ? `<video class="thumb" src="${f.url}" muted playsinline preload="metadata"></video>` : f.mime === 'image/heic' ? `<div class="thumb" style="display:grid;place-items:center;color:var(--muted)">HEIC</div>` : `<img class="thumb" src="${f.url}" alt="">`;
-    inner = `<div class="upv">${pv}<div class="meta"><span class="tag ok">${ic('check', 14)}올리기 완료</span><b style="display:block;margin-top:8px">${esc(f.name)}</b><span class="muted">${f.mime.startsWith('video') ? '영상' : '사진'} · ${fmtSize(f.size)} · 암호화되어 저장돼요</span>
-      <div class="row" style="margin-top:8px;gap:6px"><label class="btn sm ghost" style="position:relative;overflow:hidden">다시 올리기<input type="file" accept="image/*,video/*" data-upkind="${kind}" style="position:absolute;inset:0;opacity:0;cursor:pointer"></label><button class="btn sm ghost danger" data-act="up-del" data-kind="${kind}">삭제</button></div></div></div>`;
-  } else inner = `<input type="file" accept="image/*,video/*" data-upkind="${kind}"><div class="uic">${ic(k.i, 24)}</div><b>${k.t} 자료 올리기</b><span class="muted">${k.d}<br>화면 녹화본(영상) 또는 사진 · 최대 ${state.ainfo.maxFileMb}MB</span>`;
-  return `<div class="field" data-field="${kind}"><label>${k.t}<span class="req">*</span></label><div class="up ${f || u ? 'has' : ''}" data-kind="${kind}">${inner}</div>
+    const pv = f.mime.startsWith('video') ? `<video class="thumb" src="${f.url}" muted playsinline preload="metadata"></video>` : f.mime === 'image/heic' || f.mime === 'application/pdf' ? `<div class="thumb" style="display:grid;place-items:center;color:var(--muted)">${f.mime === 'application/pdf' ? 'PDF' : 'HEIC'}</div>` : `<img class="thumb" src="${f.url}" alt="">`;
+    inner = `<div class="upv">${pv}<div class="meta"><span class="tag ok">${ic('check', 14)}올리기 완료</span><b style="display:block;margin-top:8px">${esc(f.name)}</b><span class="muted">${mimeTxt(f.mime)} · ${fmtSize(f.size)} · 암호화되어 저장돼요</span>
+      <div class="row" style="margin-top:8px;gap:6px"><label class="btn sm ghost" style="position:relative;overflow:hidden">다시 올리기<input type="file" accept="${acc}" data-upkind="${kind}" style="position:absolute;inset:0;opacity:0;cursor:pointer"></label><button class="btn sm ghost danger" data-act="up-del" data-kind="${kind}">삭제</button></div></div></div>`;
+  } else inner = `<input type="file" accept="${acc}" data-upkind="${kind}"><div class="uic">${ic(k.i, 24)}</div><b>${k.doc ? k.t + ' 올리기' : k.t + ' 자료 올리기'}</b><span class="muted">${k.d}<br>${k.doc ? '사진 또는 PDF' : '화면 녹화본(영상) 또는 사진'} · 최대 ${state.ainfo.maxFileMb}MB</span>`;
+  const serial = k.doc ? `<input type="text" data-serial="${kind}" value="${esc(state.af.serials[kind] || '')}" maxlength="40" placeholder="문서확인번호 (서류 위·아래에 있는 발급번호)" style="margin-top:8px">` : '';
+  return `<div class="field" data-field="${kind}"><label>${k.t}<span class="req">*</span></label><div class="up ${f || u ? 'has' : ''}" data-kind="${kind}">${inner}</div>${serial}
     <div class="hint">${k.how.map((x) => '· ' + x).join('<br>')}</div></div>`;
 }
 
@@ -1726,19 +1746,23 @@ function drawApplyForm() {
 
   <div class="card stg" ${stg(1)}><div class="fsec" id="fs2"><div class="n">2</div><div><h2 style="margin:0">본인 확인 자료</h2><div class="muted">전화번호와 계좌번호는 글자로 입력받지 않고, <b>화면 녹화본 또는 사진</b>으로만 받아요.</div></div></div>
     <div class="guide"><b>이렇게 제출해 주세요</b><ol><li>화면 기록(녹화) 영상을 가장 권장해요. 앱을 여는 장면부터 번호가 보이는 화면까지 10~20초면 충분해요.</li><li>본인 명의 번호·계좌만 제출해 주세요. 다른 사람 명의는 승인되지 않아요.</li><li>올린 자료는 서버에 암호화해서 보관하고, 운영진만 볼 수 있어요.</li></ol></div>
-    <div class="cols">${upZone('phone')}${upZone('bank')}</div></div>
+    <div class="cols">${upZone('phone')}${upZone('bank')}</div>
+    <div class="guide" style="margin-top:6px"><b>서류 2가지</b><ol><li>가족관계증명서와 납세증명서는 <b>주민등록번호 뒷자리를 비공개</b>로 발급해 주세요. 뒷자리가 보이면 반려돼요.</li><li>문서확인번호로 발급처에서 진위 여부를 확인해요.</li><li>서류는 <b>진행자 기간 동안만</b> 암호화해서 보관하고, 거절되거나 기간이 끝나면 바로 파기해요.</li></ol></div>
+    <div class="cols">${upZone('family')}${upZone('tax')}</div></div>
 
   <div class="card stg" ${stg(2)}><div class="fsec" id="fs3"><div class="n">3</div><div><h2 style="margin:0">수집 정보 확인 및 동의</h2><div class="muted">아래 내용을 확인하고 동의해 주세요.</div></div></div>
     <div class="ipbox">${ic('shield', 20)}<div style="flex:1">신청할 때 <b>접속 IP 주소</b>, 기기·브라우저 정보, 신청·동의 시각이 함께 기록돼요.</div><span class="mono">${esc(r.ip)}</span></div>
     <div class="agree"><label class="all"><input type="checkbox" id="agall" ${Object.values(a.agree).every(Boolean) ? 'checked' : ''}>전체 동의하기</label>
       ${ag('privacy', '개인정보 수집·이용에 동의해요', `<table class="ctable"><tr><th>수집 항목</th><th>목적</th><th>보유 기간</th></tr>
-        <tr><td>본명, 생년월일, 디스코드 계정 정보(ID·닉네임)</td><td>진행자 본인 확인</td><td rowspan="3">철회 시 즉시 파기<br>거절 시 30일 뒤 파기<br>승인 시 활동 종료 후 지체 없이 파기</td></tr>
+        <tr><td>본명, 생년월일, 디스코드 계정 정보(ID·닉네임)</td><td>진행자 본인 확인</td><td rowspan="3">철회 시 즉시 파기<br>거절 시 30일 뒤 파기<br>승인 시 진행자 기간이 끝나면 자동 파기</td></tr>
         <tr><td>전화번호 확인 자료(녹화본·사진), 정산 계좌 확인 자료(녹화본·사진)</td><td>사기·먹튀 방지, 분쟁 대응, 판매 대금 정산</td></tr>
+        <tr><td>가족관계증명서, 납세증명서(주민등록번호 뒷자리 제외), 문서확인번호</td><td>진행자 본인·신뢰도 확인, 사기 방지</td><td>거절·철회 시 즉시 파기<br>승인 시 진행자 기간 동안만 보관</td></tr>
         <tr><td>접속 IP 주소, 기기·브라우저 정보, 신청·동의 일시, 판매 분야·경력·활동 시간, 자기소개(선택)</td><td>부정 신청 방지, 보안, 진행자 심사</td></tr></table>
         동의를 거부할 수 있지만, 거부하면 진행자 신청을 할 수 없어요. 수집한 정보는 외부에 제공하지 않아요. 자세한 내용은 <a href="#/privacy" data-go="#/privacy">개인정보처리방침</a>을 확인해 주세요.`)}
       ${ag('terms', '<a href="#/seller-policy" data-go="#/seller-policy">진행자 운영정책</a>과 <a href="#/terms" data-go="#/terms">이용약관</a>에 동의해요', '')}
       ${ag('age', '만 14세 이상이고, 본인 명의 자료만 제출해요', '')}
-      ${ag('truth', '허위 정보를 내면 승인 취소·이용 제한될 수 있음을 확인했어요', '')}</div></div>
+      ${ag('truth', '허위 정보를 내면 승인 취소·이용 제한될 수 있음을 확인했어요', '')}
+      ${ag('mask', '올린 서류에 주민등록번호 뒷자리가 보이지 않는 것을 확인했어요', '')}</div></div>
 
   <div class="submitwrap"><div class="in"><div class="pg"><b id="apct">0 / 11 완료</b><div class="prog"><i id="apbar"></i></div></div><button class="btn big" data-act="apply-submit" id="apbtn">신청하기</button></div></div>`;
   applyProgress();
@@ -1747,7 +1771,7 @@ function drawApplyForm() {
 function applyProgress() {
   const a = state.af; if (!a || !$('#asteps')) return;
   const s1 = [a.realName.trim().length >= 2, !!a.birth, a.categories.length > 0, !!a.experience, !!a.hours.trim()];
-  const s2 = [!!a.files.phone, !!a.files.bank];
+  const s2 = [!!a.files.phone, !!a.files.bank, !!a.files.family, !!a.files.tax, a.serials.family.trim().length >= 4, a.serials.tax.trim().length >= 4];
   const s3 = Object.values(a.agree);
   const parts = [s1, s2, s3], done = parts.flat().filter(Boolean).length, total = parts.flat().length;
   $('#asteps').querySelectorAll(':scope > div').forEach((el, i) => { const k = parts[i].filter(Boolean).length / parts[i].length; el.querySelector('i').style.setProperty('--w', Math.round(k * 100) + '%'); el.classList.toggle('done', k === 1); $('#fs' + (i + 1)).classList.toggle('done', k === 1); });
@@ -1758,7 +1782,9 @@ function applyProgress() {
 
 function uploadFile(kind, file) {
   const max = state.ainfo.maxFileMb * 1048576;
-  if (!/^(image|video)\//.test(file.type) && !/\.(heic|heif|mov|mp4|webm|jpe?g|png|webp)$/i.test(file.name)) return toast('사진 또는 영상 파일만 올릴 수 있어요.', true);
+  const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name), isVid = /^video\//.test(file.type) || /\.(mov|mp4|webm)$/i.test(file.name);
+  if (UPK[kind].doc) { if (isVid || (!isPdf && !/^image\//.test(file.type) && !/\.(heic|heif|jpe?g|png|webp)$/i.test(file.name))) return toast('서류는 사진 또는 PDF 파일만 올릴 수 있어요.', true); }
+  else if (isPdf || (!/^(image|video)\//.test(file.type) && !/\.(heic|heif|mov|mp4|webm|jpe?g|png|webp)$/i.test(file.name))) return toast('사진 또는 영상 파일만 올릴 수 있어요.', true);
   if (file.size > max) return toast(`파일이 너무 커요. ${state.ainfo.maxFileMb}MB 이하로 올려 주세요. (영상은 10~20초면 충분해요)`, true);
   const a = state.af; a.up[kind] = { name: file.name, pct: 0 };
   const redraw = () => { const z = document.querySelector(`.field[data-field="${kind}"]`); if (z) z.outerHTML = upZone(kind); };
@@ -1777,7 +1803,7 @@ function uploadFile(kind, file) {
   const done = (err, j) => {
     delete a.up[kind];
     if (err) toast(err, true);
-    else { if (a.files[kind] && a.files[kind].url) URL.revokeObjectURL(a.files[kind].url); a.files[kind] = { token: j.token, name: j.name, size: j.size, mime: j.mime, url: URL.createObjectURL(file) }; toast(`${UPK[kind].t} 자료를 올렸어요`); }
+    else { if (a.files[kind] && a.files[kind].url) URL.revokeObjectURL(a.files[kind].url); a.files[kind] = { token: j.token, name: j.name, size: j.size, mime: j.mime, url: URL.createObjectURL(file) }; toast(`${UPK[kind].t}${UPK[kind].doc ? '를' : ' 자료를'} 올렸어요`); }
     redraw(); applyProgress();
   };
   x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch (_) {} x.status === 200 ? done(null, j) : done(j.error || '올리지 못했어요. 다시 시도해 주세요.'); };
@@ -1792,7 +1818,7 @@ async function submitApply() {
   btn.disabled = true; btn.innerHTML = '<span class="spin"></span>보내는 중';
   try {
     const r = await api('/api/apply', { method: 'POST', body: JSON.stringify({ realName: a.realName, birth: a.birth, categories: a.categories, experience: a.experience, hours: a.hours, intro: a.intro,
-      files: { phone: a.files.phone && a.files.phone.token, bank: a.files.bank && a.files.bank.token }, agree: a.agree }) });
+      files: Object.fromEntries(Object.keys(UPK).map((k) => [k, a.files[k] && a.files[k].token])), serials: a.serials, agree: a.agree }) });
     for (const f of Object.values(a.files)) if (f && f.url) URL.revokeObjectURL(f.url);
     state.af = null; state.reapply = false;
     toast('신청을 완료했어요! 결과는 디스코드 DM으로 알려드려요.');
@@ -1801,7 +1827,7 @@ async function submitApply() {
   } catch (err) {
     btn.disabled = false; btn.textContent = '신청하기';
     toast(err.message, true);
-    const m = { '본명': 'realName', '생년월일': 'birth', '만 14세': 'birth', '분야': 'categories', '경력': 'experience', '활동 가능': 'hours', '전화번호': 'phone', '계좌': 'bank', '동의': 'agree' };
+    const m = { '본명': 'realName', '생년월일': 'birth', '만 14세': 'birth', '분야': 'categories', '경력': 'experience', '활동 가능': 'hours', '가족관계': 'family', '납세': 'tax', '주민등록번호': 'agree', '전화번호': 'phone', '계좌': 'bank', '동의': 'agree' };
     const key = Object.entries(m).find(([w]) => err.message.includes(w));
     const el = key && (key[1] === 'agree' ? $('.agree') : document.querySelector(`.field[data-field="${key[1]}"]`));
     if (el) { el.classList.remove('bad'); void el.offsetWidth; el.classList.add('bad'); el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' }); }
@@ -1812,6 +1838,7 @@ async function submitApply() {
 document.addEventListener('input', (e) => {
   const t = e.target; if (!state.af || !t.dataset) return;
   if (t.dataset.af) { state.af[t.dataset.af] = t.value; const f = t.closest('.field'); if (f) f.classList.remove('bad'); applyProgress(); }
+  if (t.dataset.serial) { state.af.serials[t.dataset.serial] = t.value; const f = t.closest('.field'); if (f) f.classList.remove('bad'); applyProgress(); }
 });
 document.addEventListener('change', (e) => {
   const t = e.target; if (!state.af || !t.dataset) return;
@@ -1827,12 +1854,22 @@ document.addEventListener('drop', (e) => { const z = e.target.closest && e.targe
 // ---------- 관리자: 진행자 신청 관리 ----------
 async function pgAdminApps(main) {
   state.afilter = state.afilter || 'pending';
-  main.innerHTML = `<h1>진행자 신청 관리</h1><p class="muted">신청서를 눌러 본인 확인 자료를 보고 승인/거절해요. 자료를 열면 열람 기록이 남아요.</p><div class="fchips gap" id="afc"></div><div class="card gap" id="aal">${SK(6)}</div>`;
+  main.innerHTML = `<h1>진행자 신청 관리</h1><p class="muted">신청서를 눌러 본인 확인 자료를 보고 승인/거절해요. 자료를 열면 열람 기록이 남아요.</p><div class="card gap" id="arc">${SK(3)}</div><div class="fchips gap" id="afc"></div><div class="card gap" id="aal">${SK(6)}</div>`;
   try {
-    const r = await api('/api/admin/applications');
+    const [r, rc] = await Promise.all([api('/api/admin/applications'), api('/api/admin/applications/recruit')]);
     if (state.page !== 'admin-applications' || !$('#aal')) return;
-    state.cache.apps = r; drawApps();
+    state.cache.apps = r; state.rc = { ...rc.recruit, draft: rc.recruit.mode }; drawRecruit(); drawApps();
   } catch (e) { if ($('#aal')) $('#aal').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+function drawRecruit() {
+  const r = state.rc, el = $('#arc'); if (!r || !el) return;
+  const tag = r.state === 'open' ? 'ok' : r.state === 'soon' ? 'warn' : 'bad';
+  const now = Date.now();
+  const st = r.draft === 'period' ? (r.mode === 'period' ? r.start : now) : 0, en = r.draft === 'period' && r.mode === 'period' ? r.end : 0;
+  el.innerHTML = `<div class="row between"><div><h2 style="margin:0">모집 기간</h2><div class="muted" style="margin-top:4px">여기서 정하면 신청 페이지와 디스코드 진행자 모집 패널(/진행자패널)에 바로 반영돼요.</div></div><span class="tag ${tag}">${esc(recruitLine(r))}</span></div>
+    <div class="chips" style="margin-top:14px">${[['open', '항상 열기'], ['period', '기간 정하기'], ['closed', '닫기']].map(([k, t]) => `<button type="button" class="chip ${r.draft === k ? 'on' : ''}" data-act="rc-mode" data-k="${k}">${t}</button>`).join('')}</div>
+    ${r.draft === 'period' ? `<div class="cols" style="margin-top:12px"><div class="field"><label>시작 (한국 시간)</label><input type="datetime-local" id="rcs" value="${toLocalInput(st)}"></div><div class="field"><label>마감 (한국 시간)</label><input type="datetime-local" id="rce" value="${toLocalInput(en)}"></div></div>` : ''}
+    <div class="row" style="margin-top:12px"><button class="btn" data-act="rc-save">저장</button></div>`;
 }
 function drawApps() {
   const r = state.cache.apps, f = state.afilter;
@@ -1841,7 +1878,7 @@ function drawApps() {
   const list = r.applications.filter((a) => f === 'all' || a.status === f);
   $('#aal').innerHTML = list.length ? `<div class="tw"><table><tr><th>신청자</th><th>본명</th><th>희망 분야</th><th>신청 시간</th><th>상태</th></tr>
     ${list.map((a, i) => `<tr class="click stg" ${stg(i)} data-act="app-open" data-id="${esc(a.id)}"><td><div class="person"><img src="${esc(a.avatar || AVATAR)}" alt="">${esc(a.discordName || '-')}</div></td><td><b>${esc(a.realName)}</b></td>
-      <td>${a.categories.map((k) => `<span class="tag">${CATS[k] || esc(k)}</span>`).join(' ')}</td><td style="white-space:nowrap">${fmtT(a.ts)}</td><td><span class="tag ${AST[a.status][1]}">${AST[a.status][0]}</span></td></tr>`).join('')}</table></div>`
+      <td>${a.categories.map((k) => `<span class="tag">${CATS[k] || esc(k)}</span>`).join(' ')}</td><td style="white-space:nowrap">${fmtT(a.ts)}</td><td><span class="tag ${AST[a.status][1]}">${AST[a.status][0]}</span>${a.status === 'approved' && a.sellerUntil ? `<div class="muted" style="margin-top:4px;font-size:12px">${fmtD(a.sellerUntil)}까지</div>` : ''}${!a.docs && a.status === 'pending' ? '<div class="muted" style="margin-top:4px;font-size:12px">서류 없음</div>' : ''}</td></tr>`).join('')}</table></div>`
     : `<div class="empty">${f === 'pending' ? '검토할 신청이 없어요.' : '신청이 없어요.'}</div>`;
 }
 async function showApp(id) {
@@ -1850,9 +1887,9 @@ async function showApp(id) {
     const { application: a } = await api(`/api/admin/applications/${id}`);
     if (!$('#ovb')) return;
     const src = (k) => `/api/admin/applications/${a.id}/file/${k}`;
-    const media = (k) => { const f = a.files[k]; if (!f) return '<div class="empty">자료 없음</div>';
-      const el = f.mime.startsWith('video') ? `<video class="media" src="${src(k)}" controls playsinline preload="metadata"></video>` : f.mime === 'image/heic' ? `<div class="empty">HEIC 사진은 브라우저에서 바로 안 보일 수 있어요.</div>` : `<img class="media" src="${src(k)}" alt="">`;
-      return `${el}<div class="row between" style="margin-top:6px"><span class="muted">${f.mime.startsWith('video') ? '영상' : '사진'} · ${fmtSize(f.size)} · ${esc(f.name)}</span><a class="btn sm ghost" href="${src(k)}" target="_blank" rel="noopener">새 탭에서 열기</a></div>`; };
+    const media = (k) => { const f = a.files[k]; if (!f) return `<div class="empty">${DOCK.includes(k) ? (a.status === 'rejected' ? '파기됨' : '제출 안 함 (예전 신청)') : '자료 없음'}</div>`;
+      const el = f.mime.startsWith('video') ? `<video class="media" src="${src(k)}" controls playsinline preload="metadata"></video>` : f.mime === 'application/pdf' ? `<iframe class="media" src="${src(k)}" style="height:460px;width:100%;border:0;background:#fff"></iframe>` : f.mime === 'image/heic' ? `<div class="empty">HEIC 사진은 브라우저에서 바로 안 보일 수 있어요.</div>` : `<img class="media" src="${src(k)}" alt="">`;
+      return `${el}${f.serial ? `<div style="margin-top:8px">문서확인번호 <b class="mono">${esc(f.serial)}</b></div>` : ''}<div class="row between" style="margin-top:6px"><span class="muted">${mimeTxt(f.mime)} · ${fmtSize(f.size)} · ${esc(f.name)}</span><a class="btn sm ghost" href="${src(k)}" target="_blank" rel="noopener">새 탭에서 열기</a></div>`; };
     const cs = a.consents || {};
     $('#ovb').innerHTML = `<div class="row between"><div class="person" style="gap:14px"><img src="${esc(a.avatar || AVATAR)}" style="width:54px;height:54px" alt=""><div><h2 style="margin:0">${esc(a.realName)}</h2><div class="muted">${esc(a.discordName)} · <span class="mono">${esc(a.discordId)}</span></div></div></div><span class="tag ${AST[a.status][1]}">${AST[a.status][0]}</span></div>
       <div class="cols" style="margin-top:6px"><div class="card" style="background:var(--soft3)"><dl class="dl">
@@ -1862,6 +1899,10 @@ async function showApp(id) {
         <dt>동의</dt><dd>개인정보·약관·연령·허위 확인<br><span class="muted">${fmtT(cs.privacy)} · 버전 ${esc(cs.version || '-')}</span></dd>
         <dt>처리</dt><dd>${a.reviewedTs ? `${fmtT(a.reviewedTs)} · ${esc(a.reviewedBy || '')}` : '<span class="muted">아직 안 함</span>'}${a.purgeTs ? `<br><span class="muted">${fmtD(a.purgeTs)} 자동 파기 예정</span>` : ''}</dd></dl></div></div>
       <div class="cols"><div><h3 style="margin:6px 0 10px">${ic('phone')}전화번호 인증</h3>${media('phone')}</div><div><h3 style="margin:6px 0 10px">${ic('bank')}계좌 인증</h3>${media('bank')}</div></div>
+      <div class="cols"><div><h3 style="margin:6px 0 10px">${ic('doc')}가족관계증명서</h3>${media('family')}</div><div><h3 style="margin:6px 0 10px">${ic('receipt')}납세증명서</h3>${media('tax')}</div></div>
+      <div class="guide" style="margin-top:8px">주민등록번호 뒷자리가 보이면 반려해 주세요. 문서확인번호로 발급처(정부24 · 대법원 전자가족관계등록 · 홈택스 · 위택스)의 진위확인 메뉴에서 위조 여부를 확인할 수 있어요.</div>
+      <div class="field" style="margin-top:12px"><label>진행자 기간 (끝나는 날) — 승인할 때 필요해요</label><div class="row" style="gap:6px;flex-wrap:wrap"><input type="date" id="auntil" value="${new Date((a.sellerUntil || Date.now() + 30 * 864e5) + 9 * 3600e3).toISOString().slice(0, 10)}" style="max-width:200px">${[7, 14, 30, 90].map((d) => `<button type="button" class="btn sm ghost" data-act="auntil" data-d="${d}">${d}일</button>`).join('')}</div>
+        <div class="hint">이 날 23:59가 지나면 신청 정보와 모든 자료(서류 포함)가 자동으로 파기돼요. 승인된 진행자도 날짜를 바꾸고 다시 승인을 누르면 연장돼요.</div></div>
       <div class="field" style="margin-top:8px"><label>메모 / 거절 사유 (신청자에게 보여요)</label><textarea id="anote" maxlength="500" placeholder="예) 예금주 이름이 본명과 달라요">${esc(a.reviewNote)}</textarea></div>
       <label class="sw"><input type="checkbox" id="anotify" checked><div><b>결과를 디스코드 DM으로 알려주기</b><span>승인/거절로 바꿀 때 신청자에게 DM을 보내요.</span></div></label>
       <div class="row between"><div class="row"><button class="btn" data-act="app-set" data-id="${esc(a.id)}" data-st="approved">${ic('check', 16)}승인</button><button class="btn ghost danger" data-act="app-set" data-id="${esc(a.id)}" data-st="rejected">거절</button>${a.status !== 'pending' ? `<button class="btn ghost" data-act="app-set" data-id="${esc(a.id)}" data-st="pending">검토 대기로</button>` : ''}</div>
@@ -1887,15 +1928,15 @@ const DOCS = {
     <p>SODDU SHOP(이하 "운영진")은 「개인정보 보호법」 등 관련 법령을 지키고, 이용자의 개인정보를 안전하게 다루기 위해 다음과 같이 개인정보처리방침을 둬요.</p>
     <h2>1. 수집하는 개인정보 항목</h2><table class="ctable"><tr><th>구분</th><th>항목</th></tr>
       <tr><td>회원가입·로그인</td><td>아이디, 비밀번호(암호화 저장), 디스코드 계정 정보(ID·닉네임·프로필 사진), 접속 IP 주소, 기기·브라우저 정보, 접속 일시</td></tr>
-      <tr><td>진행자 신청 (필수)</td><td>본명(실명), 생년월일, 디스코드 계정 정보, 판매 희망 분야·경력·활동 가능 시간, <b>전화번호 확인 자료</b>(본인 명의 전화번호가 보이는 화면 녹화본 또는 사진), <b>정산 계좌 확인 자료</b>(예금주·은행·계좌번호가 보이는 화면 녹화본 또는 사진), 신청 시 접속 IP 주소·기기 정보, 동의 일시</td></tr>
+      <tr><td>진행자 신청 (필수)</td><td>본명(실명), 생년월일, 디스코드 계정 정보, 판매 희망 분야·경력·활동 가능 시간, <b>전화번호 확인 자료</b>(본인 명의 전화번호가 보이는 화면 녹화본 또는 사진), <b>정산 계좌 확인 자료</b>(예금주·은행·계좌번호가 보이는 화면 녹화본 또는 사진), <b>가족관계증명서·납세증명서</b>(주민등록번호 뒷자리 비공개 발급본)와 문서확인번호, 신청 시 접속 IP 주소·기기 정보, 동의 일시</td></tr>
       <tr><td>진행자 신청 (선택)</td><td>자기소개</td></tr>
       <tr><td>서비스 이용 중</td><td>디스코드 서버의 구매 기록(구매자·판매자 디스코드 ID, 상품, 수량, 금액), 티켓 대화 기록</td></tr></table>
     <h2>2. 수집·이용 목적</h2><ol><li>회원 식별, 부정 로그인 방지 등 보안</li><li>진행자 본인 확인, 사기·먹튀 등 부정 거래 방지와 분쟁 대응, 판매 대금 정산</li><li>구매 기록 관리, 서버 통계 제공, 문의 응대</li></ol>
-    <h2>3. 보유 및 이용 기간</h2><ol><li>회원 정보: 계정을 삭제할 때까지. 로그인 기록은 최근 3,000건만 보관하고 오래된 것부터 자동으로 지워요.</li><li>진행자 신청 정보: <b>신청 철회 시 즉시 파기</b>, 거절 시 결과 안내 후 <b>30일 뒤 자동 파기</b>, 승인 시 진행자 활동이 끝나면 지체 없이 파기해요. 다만 진행 중인 분쟁이 있으면 해결될 때까지 보관할 수 있어요.</li></ol>
+    <h2>3. 보유 및 이용 기간</h2><ol><li>회원 정보: 계정을 삭제할 때까지. 로그인 기록은 최근 3,000건만 보관하고 오래된 것부터 자동으로 지워요.</li><li>진행자 신청 정보: <b>신청 철회 시 즉시 파기</b>, 거절 시 결과 안내 후 <b>30일 뒤 자동 파기</b>(가족관계증명서·납세증명서는 거절 즉시 파기), 승인 시 운영진이 정한 <b>진행자 기간이 끝나면 자동 파기</b>해요. 다만 진행 중인 분쟁이 있으면 해결될 때까지 보관할 수 있어요.</li></ol>
     <h2>4. 파기 절차와 방법</h2><p>보유 기간이 끝나거나 목적을 이루면 지체 없이 파기해요. 전자 파일은 복구할 수 없는 방법으로 삭제해요.</p>
     <h2>5. 제3자 제공</h2><p>이용자의 개인정보를 외부에 제공하지 않아요. 다만 법령에 따라 수사기관 등이 적법한 절차로 요청하는 경우는 예외예요.</p>
     <h2>6. 처리 위탁과 국외 보관</h2><p>서비스 운영을 위해 클라우드 호스팅 업체(Railway Corporation)의 서버에 데이터를 저장해요. 이 서버는 미국 등 해외에 있을 수 있어요. 디스코드 로그인을 위해 Discord Inc.의 로그인(OAuth) 기능을 이용해요.</p>
-    <h2>7. 안전성 확보 조치</h2><ol><li>비밀번호는 단방향 암호화(scrypt)해서 저장해요.</li><li>진행자 신청 자료(녹화본·사진)는 AES-256으로 암호화해서 저장해요.</li><li>개인정보는 운영진(관리자)만 볼 수 있고, 신청 자료를 열람하면 기록이 남아요.</li><li>모든 통신은 HTTPS로 암호화돼요.</li></ol>
+    <h2>7. 안전성 확보 조치</h2><ol><li>비밀번호는 단방향 암호화(scrypt)해서 저장해요.</li><li>진행자 신청 자료(녹화본·사진·증명서)는 AES-256으로 암호화해서 저장해요. 주민등록번호 뒷자리는 받지 않아요.</li><li>개인정보는 운영진(관리자)만 볼 수 있고, 신청 자료를 열람하면 기록이 남아요.</li><li>모든 통신은 HTTPS로 암호화돼요.</li></ol>
     <h2>8. 이용자의 권리</h2><p>이용자는 언제든지 자기 개인정보의 열람·정정·삭제·처리정지를 요청할 수 있어요. 진행자 신청 정보는 <a href="#/apply" data-go="#/apply">진행자 신청</a> 화면에서 직접 철회·삭제할 수 있고, 그 밖의 요청은 공식 디스코드 서버 문의 티켓으로 해 주세요. 요청을 받으면 지체 없이 처리해요.</p>
     <h2>9. 만 14세 미만 아동</h2><p>진행자 신청은 만 14세 이상만 할 수 있어요.</p>
     <h2>10. 개인정보 보호책임자</h2><p>책임자: SODDU SHOP 운영자 · 연락: 공식 디스코드 서버 문의 티켓</p>
@@ -1925,7 +1966,7 @@ const FAQ = [
   { q: '아직 지급이 안 됐어요', cat: 'buy', a: '먼저 티켓에서 판매자에게 진행 상황을 물어봐 주세요.\n답이 오래 없거나 티켓이 닫혔다면 구매 ID(13자리)와 입금 내역을 준비해서 상담원에게 알려 주세요. 바로 확인해 드릴게요.', btn: [{ t: '상담원에게 알리기', a: 'agent' }] },
   { q: '환불·취소하고 싶어요', cat: 'pay', a: '지급 전이라면 티켓에서 판매자에게 취소를 요청할 수 있어요.\n이미 지급된 상품은 환불이 어려울 수 있어요. 상황을 알려 주시면 운영진이 직접 확인해 드릴게요.', btn: [{ t: '환불 상담하기', a: 'agent' }] },
   { q: '구매 ID는 어디서 봐요?', cat: 'buy', a: '지급이 끝나면 나오는 구매 기록 카드에 13자리 구매 ID가 있어요.\n디스코드에서 $정보 를 입력하면 내 구매 금액과 거래 횟수도 볼 수 있어요.' },
-  { q: '진행자(판매자)가 되고 싶어요', cat: 'seller', a: '진행자 신청 페이지에서 본명, 생년월일과 전화번호·계좌 확인 자료(화면 녹화본 또는 사진)를 내 주세요.\n운영진이 확인한 뒤 디스코드 DM으로 결과를 알려드려요.', btn: [{ t: '진행자 신청하기', go: '#/apply' }] },
+  { q: '진행자(판매자)가 되고 싶어요', cat: 'seller', a: '진행자 신청 페이지에서 본명, 생년월일, 전화번호·계좌 확인 자료(화면 녹화본 또는 사진), 가족관계증명서·납세증명서를 내 주세요.\n모집 기간에만 신청할 수 있고, 운영진이 확인한 뒤 디스코드 DM으로 결과를 알려드려요.', btn: [{ t: '진행자 신청하기', go: '#/apply' }] },
   { q: '사기·먹튀를 당했어요', cat: 'etc', a: '많이 놀라셨죠. 상대방 디스코드 아이디, 대화 캡처, 입금 내역을 준비해서 상담원에게 바로 알려 주세요.\nSODDU SHOP 티켓 밖에서 하는 거래는 사칭일 수 있으니 조심해 주세요.', btn: [{ t: '바로 신고하기', a: 'agent' }] },
   { q: '로그인이 안 돼요', cat: 'account', a: '아이디와 비밀번호를 다시 확인해 주세요. 여러 번 틀리면 15분 동안 로그인이 막혀요.\n디스코드로 가입했다면 "디스코드로 계속하기"를 눌러 주세요.' },
   { q: '봇을 우리 서버에 넣고 싶어요', cat: 'etc', a: '"봇 초대하기"로 서버에 추가할 수 있어요.\n그다음 이 사이트에 로그인해서 디스코드를 연결하면, 서버 관리 권한이 있는 서버를 대시보드에서 설정할 수 있어요.', btn: [{ t: '봇 초대하기', link: 'invite' }] },
@@ -2617,11 +2658,23 @@ document.addEventListener('click', async (e) => {
   }
   if (act === 'afilter') { state.afilter = el.dataset.k; drawApps(); return; }
   if (act === 'app-open') { showApp(el.dataset.id); return; }
+  if (act === 'auntil') { const d = +el.dataset.d; $('#auntil').value = new Date(Date.now() + d * 864e5 + 9 * 3600e3).toISOString().slice(0, 10); return; }
+  if (act === 'rc-mode') { state.rc.draft = el.dataset.k; drawRecruit(); return; }
+  if (act === 'rc-save') {
+    const mode = state.rc.draft, body = { mode };
+    if (mode === 'period') { body.start = fromLocalInput($('#rcs').value) || Date.now(); body.end = fromLocalInput($('#rce').value); if (!body.end) return toast('마감 시간을 정해 주세요.', true); }
+    el.disabled = true;
+    try { const r = await api('/api/admin/applications/recruit', { method: 'PUT', body: JSON.stringify(body) }); state.rc = { ...r.recruit, draft: r.recruit.mode }; drawRecruit(); toast('모집 기간을 저장했어요'); }
+    catch (err) { el.disabled = false; toast(err.message, true); }
+    return;
+  }
   if (act === 'app-set') {
     const st = el.dataset.st;
-    if (st === 'rejected' && !confirm('거절할까요? 제출한 개인정보는 30일 뒤 자동으로 파기돼요.')) return;
+    if (st === 'rejected' && !confirm('거절할까요? 가족관계증명서·납세증명서는 바로 파기되고, 나머지 정보는 30일 뒤 자동으로 파기돼요.')) return;
+    const uv = $('#auntil') && $('#auntil').value, until = uv ? Date.parse(uv + 'T23:59:59+09:00') : 0;
+    if (st === 'approved' && !until) return toast('진행자 기간(끝나는 날)을 정해 주세요.', true);
     el.disabled = true;
-    try { await api(`/api/admin/applications/${el.dataset.id}`, { method: 'PUT', body: JSON.stringify({ status: st, note: $('#anote').value, notify: $('#anotify').checked }) });
+    try { await api(`/api/admin/applications/${el.dataset.id}`, { method: 'PUT', body: JSON.stringify({ status: st, note: $('#anote').value, notify: $('#anotify').checked, until }) });
       toast(st === 'approved' ? '승인했어요' : st === 'rejected' ? '거절 처리했어요' : '검토 대기로 되돌렸어요'); closeOv(); pgAdminApps($('#main')); }
     catch (err) { el.disabled = false; toast(err.message, true); }
     return;
