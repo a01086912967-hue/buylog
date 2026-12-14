@@ -80,6 +80,7 @@ function writeNow() {
     }
 }
 function save() {
+    if (typeof scheduleRefresh === 'function' && client) scheduleRefresh();
     if (saveT) return;
     saveT = setTimeout(() => {
         saveT = null;
@@ -208,6 +209,7 @@ function scheduleRefresh() {
     refreshT = setTimeout(() => {
         refreshT = null;
         refreshMenus().catch((e) => console.error('[셀러] 패널 갱신 오류:', e.message));
+        refreshAdminPanels().catch((e) => console.error('[셀러] 관리자 패널 갱신 오류:', e.message));
     }, 1500);
 }
 async function refreshMenus(force = true) {
@@ -859,6 +861,175 @@ async function onToby(message) {
 }
 
 
+
+// ==================== 관리자 설정 패널 ($관리자패널 · /관리자패널) ====================
+const KST_OFF = 9 * 3600e3;
+const toKstText = (ms) => (ms ? new Date(ms + KST_OFF).toISOString().slice(0, 16).replace('T', ' ') : '');
+function parseKst(text, endOfDay = false) {
+    let t = String(text || '').trim().replace(/[./]/g, '-').replace(/\s+/g, ' ').replace(/^-+|-+$/g, '');
+    if (!t) return null;
+    const now = new Date(Date.now() + KST_OFF);
+    let m = t.match(/^(?:(\d{4})-)?(\d{1,2})-(\d{1,2})(?: (\d{1,2}):(\d{2}))?$/);
+    if (!m) throw new Error('bad');
+    const y = m[1] ? +m[1] : now.getUTCFullYear();
+    const hh = m[4] != null ? +m[4] : endOfDay ? 23 : 0, mm = m[5] != null ? +m[5] : endOfDay ? 59 : 0;
+    const ms = Date.UTC(y, +m[2] - 1, +m[3], hh, mm) - KST_OFF;
+    if (isNaN(ms)) throw new Error('bad');
+    return ms;
+}
+const priceShort = (m) => pricesOf(m).map(([d, p]) => `${d}일 ${won(p)}`).join(' · ');
+
+function adminPanel() {
+    const text = (t) => new TextDisplayBuilder().setContent(t);
+    const btn = (label, style, id) => new ButtonBuilder().setLabel(label).setStyle(style).setCustomId(`slr_cfg:${id}`);
+    const r = apply.recruitInfo();
+    const period = r.mode === 'period' ? `<t:${ts(r.start)}:f> ~ <t:${ts(r.end)}:f>` : r.mode === 'open' ? '기간 없이 열어 둠' : '닫힘';
+    const c = apply.counts();
+    const url = siteUrl();
+    const cont = new ContainerBuilder()
+        .setAccentColor(PINK)
+        .addTextDisplayComponents(text('## 진행자 관리 패널\n-# 여기서 바꾸면 디스코드 패널과 사이트 신청 페이지에 바로 반영돼요'))
+        .addSeparatorComponents(new SeparatorBuilder())
+        .addTextDisplayComponents(text(
+            `**모집** · ${recruitLine()}\n**설정된 기간** · ${period}\n` +
+            `**진행자 자리** · 디스코드 \`${slotText('discord')}\` · 오픈채팅 \`${slotText('openchat')}\`\n` +
+            `**이용 금액** · 디스코드 ${priceShort('discord')}\n　　　　　　 오픈채팅 ${priceShort('openchat')}`
+        ))
+        .addSeparatorComponents(new SeparatorBuilder())
+        .addTextDisplayComponents(text(
+            `**디스코드 신청 티켓** · 진행 중 ${Object.keys(db.tickets).length}개\n` +
+            `**사이트 신청** · 검토 대기 ${c.pending}건 · 승인 ${c.approved}건 · 거절 ${c.rejected}건\n` +
+            `**라이센스** · 사용 중 ${Object.keys(db.users).length}명 · 미등록 코드 ${Object.values(db.licenses).filter((l) => !l.used).length}개` +
+            (process.env.OPENAI_API_KEY ? '' : '\n-# OPENAI_API_KEY 가 없어서 이중창 AI 확인 · 토비는 꺼져 있어요')
+        ))
+        .addSeparatorComponents(new SeparatorBuilder())
+        .addActionRowComponents(
+            new ActionRowBuilder().addComponents(
+                btn('모집 기간 설정', ButtonStyle.Primary, 'period'),
+                btn('지금 모집 시작', ButtonStyle.Success, 'open'),
+                btn('모집 종료', ButtonStyle.Danger, 'close')
+            ),
+            new ActionRowBuilder().addComponents(
+                btn('자리 설정', ButtonStyle.Secondary, 'slots'),
+                btn('가격 설정', ButtonStyle.Secondary, 'prices'),
+                btn('새로고침', ButtonStyle.Secondary, 'refresh')
+            )
+        );
+    if (url) {
+        cont.addActionRowComponents(
+            new ActionRowBuilder().addComponents(
+                new ButtonBuilder().setLabel('사이트 신청 관리').setStyle(ButtonStyle.Link).setURL(`${url}/#/admin/applications`),
+                new ButtonBuilder().setLabel('진행자 신청 페이지').setStyle(ButtonStyle.Link).setURL(`${url}/#/apply`)
+            )
+        );
+    }
+    return cont;
+}
+const adminPayload = () => ({ components: [adminPanel()], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
+
+async function refreshAdminPanels() {
+    if (!client) return;
+    db.adminPanels = db.adminPanels || [];
+    let changed = false;
+    for (const pair of [...db.adminPanels]) {
+        try {
+            const ch = await client.channels.fetch(pair[0]);
+            const msg = await ch.messages.fetch(pair[1]);
+            await msg.edit({ components: [adminPanel()], allowedMentions: { parse: [] } });
+        } catch (e) {
+            if (e.code === 10008 || e.code === 10003) {
+                db.adminPanels = db.adminPanels.filter((p) => p !== pair);
+                changed = true;
+            }
+        }
+    }
+    if (changed) save();
+}
+async function postAdminPanel(channel) {
+    const msg = await channel.send(adminPayload());
+    db.adminPanels = db.adminPanels || [];
+    db.adminPanels.push([msg.channelId, msg.id]);
+    save();
+    return msg;
+}
+
+function cfgModal(kind) {
+    const ti = (id, label, value, ph, req = true) => {
+        const t = new TextInputBuilder().setCustomId(id).setLabel(label).setStyle(TextInputStyle.Short).setRequired(req).setPlaceholder(ph).setMaxLength(40);
+        if (value != null && value !== '') t.setValue(String(value));
+        return new ActionRowBuilder().addComponents(t);
+    };
+    if (kind === 'period') {
+        const r = apply.recruitInfo();
+        return new ModalBuilder().setCustomId('slr_cfgm:period').setTitle('모집 기간 설정 (한국 시간)').addComponents(
+            ti('start', '시작 (비우면 지금 바로)', r.mode === 'period' ? toKstText(r.start) : '', '예: 2026-12-15 18:00', false),
+            ti('end', '마감 (날짜만 쓰면 그날 23:59)', r.mode === 'period' ? toKstText(r.end) : '', '예: 2026-12-20 23:59 / 12-20')
+        );
+    }
+    if (kind === 'slots') {
+        return new ModalBuilder().setCustomId('slr_cfgm:slots').setTitle('진행자 자리 설정').addComponents(
+            ti('dt', '디스코드 전체 자리', db.slots.discord.total, '예: 5'),
+            ti('du', '디스코드 찬 자리', db.slots.discord.used, '예: 3'),
+            ti('ot', '오픈채팅 전체 자리', db.slots.openchat.total, '예: 8'),
+            ti('ou', '오픈채팅 찬 자리', db.slots.openchat.used, '예: 8')
+        );
+    }
+    const cur = (m) => pricesOf(m).map(([, p]) => p).join(' / ');
+    return new ModalBuilder().setCustomId('slr_cfgm:prices').setTitle('이용 금액 설정 (3일 / 7일 / 14일)').addComponents(
+        ti('discord', '디스코드 진행자 (3일 / 7일 / 14일)', cur('discord'), '예: 5000 / 10000 / 20000'),
+        ti('openchat', '오픈채팅 진행자 (3일 / 7일 / 14일)', cur('openchat'), '예: 10000 / 20000 / 40000')
+    );
+}
+
+async function onCfg(i, act) {
+    if (!isAdmin(i.member)) return adminOnly(i);
+    if (act === 'period' || act === 'slots' || act === 'prices') return i.showModal(cfgModal(act));
+    if (act === 'open' || act === 'close') {
+        apply.setRecruit({ mode: act === 'open' ? 'open' : 'closed', start: null, end: null });
+        await i.update({ components: [adminPanel()] });
+        return sendLog(i.guild, new EmbedBuilder().setTitle('[모집 설정 변경]').setColor(PINK).setDescription(`${act === 'open' ? '지금 모집 시작 (마감일 없음)' : '모집 종료'}\n처리: ${i.user}`));
+    }
+    if (act === 'refresh') return i.update({ components: [adminPanel()] });
+}
+
+async function onCfgModal(i, kind) {
+    if (!isAdmin(i.member)) return adminOnly(i);
+    const v = (k) => i.fields.getTextInputValue(k);
+    let msg;
+    if (kind === 'period') {
+        let start, end;
+        try {
+            start = parseKst(v('start')) || Date.now();
+            end = parseKst(v('end'), true);
+        } catch (_) {
+            return i.reply(eph('❌ 날짜 형식을 못 읽었어요. 예: `2026-12-20 23:59` 또는 `12-20`'));
+        }
+        if (!end || end <= start || end <= Date.now()) return i.reply(eph('❌ 마감은 시작보다, 그리고 지금보다 뒤여야 해요.'));
+        apply.setRecruit({ mode: 'period', start, end });
+        msg = `모집 기간: <t:${ts(start)}:f> ~ <t:${ts(end)}:f>`;
+    } else if (kind === 'slots') {
+        const n = (k) => parseInt(v(k), 10);
+        const [dt, du, ot, ou] = ['dt', 'du', 'ot', 'ou'].map(n);
+        if ([dt, du, ot, ou].some((x) => isNaN(x) || x < 0 || x > 1000)) return i.reply(eph('❌ 숫자만 넣어 주세요. (0 ~ 1000)'));
+        db.slots.discord = { total: dt, used: Math.min(du, dt) };
+        db.slots.openchat = { total: ot, used: Math.min(ou, ot) };
+        save();
+        msg = `자리: 디스코드 ${slotText('discord')} · 오픈채팅 ${slotText('openchat')}`;
+    } else {
+        for (const m of ['discord', 'openchat']) {
+            const nums = v(m).replace(/[,원\s]/g, '').split('/').map((x) => parseInt(x, 10));
+            if (nums.length !== 3 || nums.some((x) => isNaN(x) || x < 0)) return i.reply(eph(`❌ ${MEDIA_LABEL[m]} 금액은 \`5000 / 10000 / 20000\` 처럼 3개를 / 로 나눠 넣어 주세요.`));
+            db.prices[m] = { 3: nums[0], 7: nums[1], 14: nums[2] };
+        }
+        save();
+        msg = `금액: 디스코드 ${priceShort('discord')} / 오픈채팅 ${priceShort('openchat')}`;
+    }
+    scheduleRefresh();
+    if (i.message) await i.update({ components: [adminPanel()] }).catch(() => i.reply(eph(`✅ ${msg}`)));
+    else await i.reply(eph(`✅ ${msg}`));
+    return sendLog(i.guild, new EmbedBuilder().setTitle('[진행자 설정 변경]').setColor(PINK).setDescription(`${msg}\n처리: ${i.user}`));
+}
+
 // ==================== $ 명령어 (슬래시 명령어가 안 보일 때 대신 써요) ====================
 //   $메인메뉴생성
 //   $메인메뉴수정 <메시지ID 또는 링크>      (지금 채널의 메시지)
@@ -866,11 +1037,16 @@ async function onToby(message) {
 //   $자리설정 <디스코드|오픈채팅> <전체자리> [현재인원]
 async function onDollar(message) {
     const [cmd, ...args] = message.content.trim().split(/\s+/);
-    const names = ['$메인메뉴생성', '$메인메뉴수정', '$모집시작', '$모집종료', '$자리설정'];
+    const names = ['$메인메뉴생성', '$메인메뉴수정', '$모집시작', '$모집종료', '$자리설정', '$관리자패널'];
     if (!names.includes(cmd) || !message.guild) return false;
     const r = (t) => message.reply({ content: t, allowedMentions: { repliedUser: false } }).catch(() => {});
     if (!isAdmin(message.member)) {
         await r('관리자만 쓸 수 있어요.');
+        return true;
+    }
+    if (cmd === '$관리자패널') {
+        await postAdminPanel(message.channel);
+        await message.delete().catch(() => {});
         return true;
     }
     if (cmd === '$메인메뉴생성') {
@@ -977,6 +1153,7 @@ function commands() {
     return [
         admin(new SlashCommandBuilder().setName('모집시작').setDescription('[관리자] 진행자 신청 모집을 시작합니다.')),
         admin(new SlashCommandBuilder().setName('모집종료').setDescription('[관리자] 진행자 신청 모집을 종료합니다.')),
+        admin(new SlashCommandBuilder().setName('관리자패널').setDescription('[관리자] 모집 기간 · 자리 · 가격 · 신청 현황 관리 패널을 이 채널에 올립니다.')),
         admin(new SlashCommandBuilder().setName('메인메뉴생성').setDescription('[관리자] 진행자 신청 센터 패널을 이 채널에 올립니다.')),
         admin(new SlashCommandBuilder().setName('메인메뉴수정').setDescription('[관리자] 이미 있는 봇 메시지를 진행자 신청 센터 패널로 바꿉니다.')
             .addStringOption((o) => o.setName('메시지아이디').setDescription('바꿀 메시지 ID 또는 링크 (메시지 우클릭 > ID 복사)').setRequired(true))
@@ -1001,7 +1178,7 @@ function commands() {
             .addAttachmentOption((o) => o.setName('토비파일').setDescription('(선택) toby_memory.json').setRequired(false))),
     ];
 }
-const COMMANDS = new Set(['모집시작', '모집종료', '메인메뉴생성', '메인메뉴수정', '가격설정', '가격확인', '진행자조회', '자리설정', '보내기', '셀러데이터가져오기']);
+const COMMANDS = new Set(['관리자패널', '모집시작', '모집종료', '메인메뉴생성', '메인메뉴수정', '가격설정', '가격확인', '진행자조회', '자리설정', '보내기', '셀러데이터가져오기']);
 
 // 예전 파이썬 봇 시간(서버 시간, 보통 UTC) → ms
 const pyTime = (v) => (v ? Date.parse(/[zZ]|[+-]\d\d:\d\d$/.test(v) ? v : `${v}Z`) || null : null);
@@ -1014,6 +1191,10 @@ async function onCommand(i) {
         const open = name === '모집시작';
         apply.setRecruit({ mode: open ? 'open' : 'closed', start: null, end: null });
         return i.reply(eph(open ? '✅ 진행자 신청 모집이 **시작되었습니다**. (티켓·사이트 신청 가능)\n-# 기간을 정하려면 사이트 > 진행자 신청 관리 > 모집 기간' : '⛔ 진행자 신청 모집이 **종료되었습니다**. (티켓·사이트 신청 차단)'));
+    }
+    if (name === '관리자패널') {
+        await postAdminPanel(i.channel);
+        return i.reply(eph('관리자 패널을 올렸어요. 설정이 바뀌면 자동으로 갱신돼요.'));
     }
     if (name === '메인메뉴생성') {
         const msg = await i.channel.send(mainPayload());
@@ -1246,6 +1427,8 @@ async function handle(i) {
             else await i.showModal(applyModal(a));
         } else if (kind === 'slr_tinfo') {
             await i.reply({ embeds: [infoEmbed(a)], flags: MessageFlags.Ephemeral });
+        } else if (kind === 'slr_cfg') {
+            await onCfg(i, a);
         } else if (kind === 'slr_adm') {
             await onAdmin(i, a, b);
         } else if (kind === 'slr_period') {
@@ -1281,6 +1464,8 @@ async function handle(i) {
                 console.error('[셀러] 티켓 생성 실패:', e);
                 await i.editReply(`❌ 티켓을 만들지 못했어요: ${e.message}`);
             }
+        } else if (kind === 'slr_cfgm') {
+            await onCfgModal(i, a);
         } else if (kind === 'slr_license') {
             await onLicense(i);
         } else if (kind === 'slr_reason') {
