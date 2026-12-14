@@ -1137,4 +1137,4 @@ function init(c, opts = {}) {
     if (!process.env.OPENAI_API_KEY) console.log('[셀러] OPENAI_API_KEY 가 없어서 이중창 AI 판별 · 토비는 꺼져 있어요.');
 }
 
-module.exports = { init, commands, handle, handleMessage, __test: { mainPanel, slotPanel, renderSlotCard, guideEmbed, infoEmbed, db: () => db } };
+module.exports = { init, commands, handle, handleMessage, mainPanel, __test: { mainPanel, slotPanel, renderSlotCard, guideEmbed, infoEmbed, db: () => db } };

@@ -59,7 +59,8 @@ function statusLine() {
     return '**지금은 모집 기간이 아니에요**\n-# 다음 모집이 열리면 이 메시지에 바로 표시돼요';
 }
 
-function buildPanel() {
+// 예전 디자인 (지금은 안 써요)
+function buildPanelOld() {
     const open = apply.isOpen();
     const url = siteUrl();
     const sep = () => new SeparatorBuilder();
@@ -97,6 +98,8 @@ function buildPanel() {
         .addTextDisplayComponents(text('-# 제출한 자료는 암호화해서 보관하고, 진행자 기간이 끝나면 자동으로 파기돼요'));
 }
 
+// /진행자패널도 '진행자 신청 센터' 패널(seller.js)과 똑같은 디자인을 써요
+const buildPanel = () => require('./seller').mainPanel();
 const panelPayload = () => ({ components: [buildPanel()], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
 
 // ---------- 갱신 ----------
