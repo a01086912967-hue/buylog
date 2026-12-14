@@ -6,14 +6,14 @@
 //  → 지급완료(/지급완료) 전에 미리 후기를 쓴 사람도 후기 쓴 걸로 인정돼요.
 //  → 구매로그를 늦게(하루 뒤 등) 띄워도 그 티켓 안에서 쓴 후기는 인정돼요.
 // 구매자가 후기 채널에 글을 쓰면 역할은 자동으로 빠져요.
-// "후기 미작성" 역할이 있는 사람은 서버 규칙 / 후기 / 공지 / 후기-미작성 채널만 보여요.
+// "후기 미작성" 역할이 있는 사람은 서버 규칙 / 후기 / 서버소식 / 후기-미작성 채널만 보여요.
 //  → 서버 회원 역할이 있으면 다 보이기 때문에, 미작성인 동안 서버 회원 역할을 빼두고 후기 쓰면 돌려줘요.
 //
 // 명령어 (관리자)
 //  /후기관리 점검   - 이미 후기를 썼는데 역할을 받은 사람 찾아서 역할 빼기
 //  /후기관리 멘션   - 후기-미작성 채널에서 역할 전체 멘션
 //  /후기관리 잠금적용 - 채널 숨김 권한 다시 적용 (채널을 새로 만들었거나 꼬였을 때)
-//  /후기관리 설정   - 규칙 / 공지 채널 지정 (안 하면 이름에 "규칙", "공지" 들어간 채널 자동 사용)
+//  /후기관리 설정   - 규칙 / 서버소식 채널 지정 (안 하면 이름에 "규칙", "서버소식" 들어간 채널 자동 사용)
 //  /후기관리 상태   - 현재 설정 / 역할 인원 보기
 
 const { SlashCommandBuilder, PermissionFlagsBits, ChannelType } = require('discord.js');
@@ -245,17 +245,25 @@ async function pingOne(guild, userId) {
 }
 
 // ---------- 채널 숨김 (규칙 / 후기 / 공지 / 후기-미작성만 보이게) ----------
+// 이름에 이 단어가 들어간 채널/카테고리는 절대 보이게 안 해요 (판매자·관리자 채널)
+const NEVER_SHOW_WORDS = ['관리', '셀러', '판매자', '스태프', '운영', 'staff', 'admin', 'seller'];
+const clean = (s) => String(s || '').toLowerCase().replace(/[^0-9a-z가-힣]/g, '');
+function isPrivateLike(ch) {
+    const names = [ch.name, ch.parent && ch.parent.name].map(clean);
+    return NEVER_SHOW_WORDS.some((w) => names.some((n) => n.includes(clean(w))));
+}
 function findByName(guild, word) {
+    const w = clean(word);
     return guild.channels.cache
-        .filter((c) => (c.type === ChannelType.GuildText || c.type === ChannelType.GuildAnnouncement) && c.name.includes(word))
-        .sort((a, b) => a.rawPosition - b.rawPosition)
+        .filter((c) => (c.type === ChannelType.GuildText || c.type === ChannelType.GuildAnnouncement) && clean(c.name).includes(w) && !isPrivateLike(c))
+        .sort((a, b) => a.position - b.position)
         .first() || null;
 }
 
 function allowedChannels(guild) {
     const cfg = getCfg();
     const rules = (cfg.rulesChannelId && guild.channels.cache.get(cfg.rulesChannelId)) || guild.rulesChannel || findByName(guild, '규칙');
-    const notice = (cfg.noticeChannelId && guild.channels.cache.get(cfg.noticeChannelId)) || findByName(guild, '공지');
+    const notice = (cfg.noticeChannelId && guild.channels.cache.get(cfg.noticeChannelId)) || findByName(guild, '서버소식');
     return {
         rules, notice,
         ids: new Set([REVIEW_CHANNEL_ID, cfg.reminderChannelId, rules && rules.id, notice && notice.id].filter(Boolean))
@@ -267,10 +275,11 @@ async function applyLockTo(channel, allowedIds) {
     if (!channel || channel.isThread() || !channel.permissionOverwrites) return false;
     const ow = channel.permissionOverwrites.cache.get(NO_REVIEW_ROLE_ID);
     const V = PermissionFlagsBits.ViewChannel;
-    const allowed = allowedIds.has(channel.id);
+    // 판매자·관리자 채널은 설정과 상관없이 무조건 숨김
+    const allowed = allowedIds.has(channel.id) && (channel.id === REVIEW_CHANNEL_ID || channel.id === getCfg().reminderChannelId || !isPrivateLike(channel));
     // 보이게 할 채널이 카테고리 안에 있으면 카테고리는 보여야 해요
     const isParentOfAllowed = channel.type === ChannelType.GuildCategory &&
-        channel.guild.channels.cache.some((c) => c.parentId === channel.id && allowedIds.has(c.id));
+        !isPrivateLike(channel) && channel.guild.channels.cache.some((c) => c.parentId === channel.id && allowedIds.has(c.id));
     if (allowed || isParentOfAllowed) {
         const patch = { ViewChannel: true, ReadMessageHistory: true };
         if (channel.id === REVIEW_CHANNEL_ID) Object.assign(patch, { SendMessages: true, AttachFiles: true });
@@ -279,8 +288,9 @@ async function applyLockTo(channel, allowedIds) {
         await channel.permissionOverwrites.edit(NO_REVIEW_ROLE_ID, patch, { reason: '후기 미작성 - 보이는 채널' });
         return true;
     }
-    if (ow && ow.deny.has(V)) return false;
-    await channel.permissionOverwrites.edit(NO_REVIEW_ROLE_ID, { ViewChannel: false }, { reason: '후기 미작성 - 채널 숨김' });
+    if (ow && ow.deny.has(V) && ow.allow.bitfield === 0n) return false;
+    // 예전에 잘못 보이게 했던 채널이면 허용했던 것도 같이 지워요
+    await channel.permissionOverwrites.edit(NO_REVIEW_ROLE_ID, { ViewChannel: false, ReadMessageHistory: null, SendMessages: null, AttachFiles: null }, { reason: '후기 미작성 - 채널 숨김' });
     return true;
 }
 
@@ -297,7 +307,7 @@ async function applyLock(guild) {
             console.error(`[후기] #${ch.name} 권한 적용 실패:`, e.message);
         }
     }
-    console.log(`[후기] 채널 숨김 적용: ${changed}개 수정, ${failed}개 실패 (규칙: ${rules ? '#' + rules.name : '없음'}, 공지: ${notice ? '#' + notice.name : '없음'})`);
+    console.log(`[후기] 채널 숨김 적용: ${changed}개 수정, ${failed}개 실패 (규칙: ${rules ? '#' + rules.name : '없음'}, 서버소식: ${notice ? '#' + notice.name : '없음'})`);
     return { changed, failed, rules, notice };
 }
 
@@ -387,11 +397,11 @@ function commands() {
             .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
             .addSubcommand((s) => s.setName('점검').setDescription('이미 후기를 썼는데 후기 미작성 역할을 받은 사람을 찾아 역할을 빼요'))
             .addSubcommand((s) => s.setName('멘션').setDescription('후기-미작성 채널에서 후기 미작성 역할 전체 멘션'))
-            .addSubcommand((s) => s.setName('잠금적용').setDescription('후기 미작성 역할에게 규칙/후기/공지 채널만 보이게 권한을 다시 적용'))
+            .addSubcommand((s) => s.setName('잠금적용').setDescription('후기 미작성 역할에게 규칙/후기/서버소식 채널만 보이게 권한을 다시 적용'))
             .addSubcommand((s) => s.setName('상태').setDescription('현재 설정과 후기 미작성 인원 보기'))
-            .addSubcommand((s) => s.setName('설정').setDescription('규칙 / 공지 채널 지정 (안 하면 이름으로 자동 찾기)')
+            .addSubcommand((s) => s.setName('설정').setDescription('규칙 / 서버소식 채널 지정 (안 하면 이름으로 자동 찾기)')
                 .addChannelOption((o) => o.setName('규칙채널').setDescription('서버 규칙 채널').addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setRequired(false))
-                .addChannelOption((o) => o.setName('공지채널').setDescription('서버 공지 채널').addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setRequired(false)))
+                .addChannelOption((o) => o.setName('서버소식채널').setDescription('서버소식 채널').addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setRequired(false)))
     ];
 }
 
@@ -434,19 +444,19 @@ async function handleInteraction(interaction) {
         const r = await applyLock(guild);
         await interaction.editReply(v2(
             `### 채널 숨김 적용 완료\n수정한 채널 ${r.changed}개${r.failed ? ` / 실패 ${r.failed}개 (봇 역할 위치·권한 확인)` : ''}\n` +
-            `보이는 채널: <#${REVIEW_CHANNEL_ID}> · ${r.rules ? `<#${r.rules.id}>` : '규칙 채널 못 찾음'} · ${r.notice ? `<#${r.notice.id}>` : '공지 채널 못 찾음'} · ${getCfg().reminderChannelId ? `<#${getCfg().reminderChannelId}>` : ''}`
+            `보이는 채널: <#${REVIEW_CHANNEL_ID}> · ${r.rules ? `<#${r.rules.id}>` : '규칙 채널 못 찾음'} · ${r.notice ? `<#${r.notice.id}>` : '서버소식 채널 못 찾음'} · ${getCfg().reminderChannelId ? `<#${getCfg().reminderChannelId}>` : ''}`
         ));
         return true;
     }
     if (sub === '설정') {
         const rules = interaction.options.getChannel('규칙채널');
-        const notice = interaction.options.getChannel('공지채널');
+        const notice = interaction.options.getChannel('서버소식채널');
         const patch = {};
         if (rules) patch.rulesChannelId = rules.id;
         if (notice) patch.noticeChannelId = notice.id;
         setCfg(patch);
         const r = await applyLock(guild);
-        await interaction.editReply(v2(`설정을 저장하고 권한을 다시 적용했어요.\n규칙: ${r.rules ? `<#${r.rules.id}>` : '없음'} · 공지: ${r.notice ? `<#${r.notice.id}>` : '없음'}`));
+        await interaction.editReply(v2(`설정을 저장하고 권한을 다시 적용했어요.\n규칙: ${r.rules ? `<#${r.rules.id}>` : '없음'} · 서버소식: ${r.notice ? `<#${r.notice.id}>` : '없음'}`));
         return true;
     }
     if (sub === '상태') {
@@ -457,7 +467,7 @@ async function handleInteraction(interaction) {
         await interaction.editReply(v2(
             `### 후기 관리 상태\n` +
             `후기 미작성: **${role ? role.members.size : 0}명**\n확인 대기 중(20분 안 지남): **${waiting}건**\n` +
-            `보이는 채널: <#${REVIEW_CHANNEL_ID}> · ${rules ? `<#${rules.id}>` : '규칙 없음'} · ${notice ? `<#${notice.id}>` : '공지 없음'} · ${getCfg().reminderChannelId ? `<#${getCfg().reminderChannelId}>` : '후기-미작성 채널 없음'}`
+            `보이는 채널: <#${REVIEW_CHANNEL_ID}> · ${rules ? `<#${rules.id}>` : '규칙 없음'} · ${notice ? `<#${notice.id}>` : '서버소식 없음'} · ${getCfg().reminderChannelId ? `<#${getCfg().reminderChannelId}>` : '후기-미작성 채널 없음'}`
         ));
         return true;
     }
