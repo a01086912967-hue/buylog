@@ -858,6 +858,59 @@ async function onToby(message) {
     }
 }
 
+
+// ==================== $ 명령어 (슬래시 명령어가 안 보일 때 대신 써요) ====================
+//   $메인메뉴생성
+//   $메인메뉴수정 <메시지ID 또는 링크>      (지금 채널의 메시지)
+//   $모집시작 / $모집종료
+//   $자리설정 <디스코드|오픈채팅> <전체자리> [현재인원]
+async function onDollar(message) {
+    const [cmd, ...args] = message.content.trim().split(/\s+/);
+    const names = ['$메인메뉴생성', '$메인메뉴수정', '$모집시작', '$모집종료', '$자리설정'];
+    if (!names.includes(cmd) || !message.guild) return false;
+    const r = (t) => message.reply({ content: t, allowedMentions: { repliedUser: false } }).catch(() => {});
+    if (!isAdmin(message.member)) {
+        await r('관리자만 쓸 수 있어요.');
+        return true;
+    }
+    if (cmd === '$메인메뉴생성') {
+        const msg = await message.channel.send(mainPayload());
+        db.menus.push([msg.channelId, msg.id]);
+        save();
+        await message.delete().catch(() => {});
+        return true;
+    }
+    if (cmd === '$메인메뉴수정') {
+        const id = ((args[0] || '').match(/(\d{15,25})\/?$/) || [])[1];
+        const msg = id && (await message.channel.messages.fetch(id).catch(() => null));
+        if (!msg) { await r('이 채널에서 그 메시지를 못 찾았어요. 패널이 있는 채널에서 `$메인메뉴수정 메시지ID` 로 써 주세요.'); return true; }
+        if (msg.author.id !== client.user.id) { await r('이 봇이 보낸 메시지만 바꿀 수 있어요. `$메인메뉴생성` 으로 새로 올려 주세요.'); return true; }
+        await msg.edit({ content: null, embeds: [], attachments: [], ...mainPayload() });
+        if (!db.menus.some((p) => p[1] === msg.id)) db.menus.push([msg.channelId, msg.id]);
+        save();
+        await message.delete().catch(() => {});
+        return true;
+    }
+    if (cmd === '$모집시작' || cmd === '$모집종료') {
+        const open = cmd === '$모집시작';
+        apply.setRecruit({ mode: open ? 'open' : 'closed', start: null, end: null });
+        await r(open ? '✅ 진행자 모집을 시작했어요.' : '⛔ 진행자 모집을 종료했어요.');
+        return true;
+    }
+    if (cmd === '$자리설정') {
+        const m = { 디스코드: 'discord', 오픈채팅: 'openchat', discord: 'discord', openchat: 'openchat' }[args[0]];
+        const total = parseInt(args[1], 10), now = args[2] != null ? parseInt(args[2], 10) : null;
+        if (!m || !(total >= 0)) { await r('사용법: `$자리설정 디스코드 5 3` (전체 5자리 중 3자리 참)'); return true; }
+        const used = now == null || isNaN(now) ? db.slots[m].used : now;
+        db.slots[m] = { total, used: Math.max(0, Math.min(used, total)) };
+        save();
+        scheduleRefresh();
+        await r(`✅ ${MEDIA_LABEL[m]} 진행자 자리를 **${slotText(m)}** 로 설정했어요. (남은 자리 ${slotLeft(m)}개)`);
+        return true;
+    }
+    return false;
+}
+
 // messageCreate 에서 불러요. 처리했으면 true
 async function handleMessage(message) {
     if (message.author.bot) return false;
@@ -866,6 +919,7 @@ async function handleMessage(message) {
         await onToby(message);
         return true;
     }
+    if (message.content.startsWith('$') && (await onDollar(message))) return true;
     const st = db.tickets[message.channelId];
     if (!st || message.author.id !== st.userId) return false;
 
