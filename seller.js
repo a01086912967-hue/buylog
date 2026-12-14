@@ -943,7 +943,8 @@ function commands() {
         admin(new SlashCommandBuilder().setName('셀러데이터가져오기').setDescription('[관리자] 예전 셀러 봇의 seller_data.json 으로 라이센스·자리를 옮겨요.')
             .addAttachmentOption((o) => o.setName('파일').setDescription('예전 봇 /data 폴더의 seller_data.json').setRequired(true))
             .addAttachmentOption((o) => o.setName('가격파일').setDescription('(선택) prices.json').setRequired(false))
-            .addAttachmentOption((o) => o.setName('자리파일').setDescription('(선택) slots.json').setRequired(false))),
+            .addAttachmentOption((o) => o.setName('자리파일').setDescription('(선택) slots.json').setRequired(false))
+            .addAttachmentOption((o) => o.setName('토비파일').setDescription('(선택) toby_memory.json').setRequired(false))),
     ];
 }
 const COMMANDS = new Set(['모집시작', '모집종료', '메인메뉴생성', '메인메뉴수정', '가격설정', '가격확인', '진행자조회', '자리설정', '보내기', '셀러데이터가져오기']);
@@ -1021,15 +1022,15 @@ async function onCommand(i) {
             if (!a) return null;
             return JSON.parse(await (await fetch(a.url)).text());
         };
-        let data, pr, sl;
+        let data, pr, sl, tb;
         try {
-            [data, pr, sl] = await Promise.all([get('파일'), get('가격파일'), get('자리파일')]);
+            [data, pr, sl, tb] = await Promise.all([get('파일'), get('가격파일'), get('자리파일'), get('토비파일')]);
         } catch (e) {
             return i.editReply(`❌ 파일을 읽지 못했어요: ${e.message}`);
         }
         let nl = 0, nu = 0;
+        if (!data || (!data.license_db && !data.user_licenses)) return i.editReply('❌ seller_data.json 이 아닌 것 같아요. 예전 셀러 봇의 /데이터내보내기 로 받은 파일을 올려 주세요.');
         for (const [k, v] of Object.entries(data.license_db || {})) {
-            if (db.licenses[k]) continue;
             db.licenses[k] = { days: v.days, media: v.media, used: !!v.used, userId: v.user_id ? String(v.user_id) : null, expiresAt: pyTime(v.expires_at) };
             nl++;
         }
@@ -1043,9 +1044,19 @@ async function onCommand(i) {
             if (pr && pr[m]) for (const [d, p] of Object.entries(pr[m])) db.prices[m][d] = Number(p);
             if (sl && sl[m]) db.slots[m] = { total: Number(sl[m].total ?? db.slots[m].total), used: Number(sl[m].used ?? db.slots[m].used) };
         }
+        if (typeof data.is_recruiting === 'boolean') apply.setRecruit({ mode: data.is_recruiting ? 'open' : 'closed', start: null, end: null });
+        let nt = 0;
+        if (tb && tb.users) {
+            for (const [uid, hist] of Object.entries(tb.users)) {
+                toby.users[uid] = hist;
+                nt++;
+            }
+            for (const id of tb.msg_ids || []) rememberId(String(id));
+            saveToby();
+        }
         save();
         scheduleRefresh();
-        return i.editReply(`✅ 가져오기 완료\n• 라이센스 코드 ${nl}개\n• 사용 중인 진행자 ${nu}명 (만료되면 이 봇이 역할을 회수해요)${pr ? '\n• 가격' : ''}${sl ? '\n• 자리' : ''}\n\n-# 예전 셀러 봇은 이제 꺼 주세요. 둘 다 켜져 있으면 만료 알림이 두 번 가요.`);
+        return i.editReply(`✅ 가져오기 완료\n• 라이센스 코드 ${nl}개\n• 사용 중인 진행자 ${nu}명 (만료되면 이 봇이 역할을 회수해요)\n• 모집 상태: ${data.is_recruiting ? '모집 중' : '닫힘'}${pr ? '\n• 가격' : ''}${sl ? '\n• 자리' : ''}${tb ? `\n• 토비 기억 ${nt}명` : ''}\n\n-# 예전 셀러 봇은 이제 꺼 주세요. 둘 다 켜져 있으면 만료 알림이 두 번 가요.`);
     }
 }
 
