@@ -365,15 +365,18 @@ async function checkDue() {
 }
 
 // 후기 채널에 사람이 글을 쓰면: 작성 시간 기록 + 후기 미작성 역할 제거
+const isReviewChannel = (ch) => !!ch && (ch.id === REVIEW_CHANNEL_ID || ch.parentId === REVIEW_CHANNEL_ID); // 후기 채널 + 그 안의 스레드/포럼 글
+
 async function onMessage(message) {
-    if (!message.guild || message.author.bot || message.channel.id !== REVIEW_CHANNEL_ID) return;
+    if (!message.guild || message.author.bot || !isReviewChannel(message.channel)) return;
     addReviewTime(message.author.id, message.createdTimestamp);
     const wrote = getMap(META_WROTE);
     wrote[message.author.id] = Date.now();
     store.setMeta(META_WROTE, wrote);
-    const member = message.member || await message.guild.members.fetch(message.author.id).catch(() => null);
+    // 역할 정보가 오래됐을 수 있어서 서버에서 새로 받아와요
+    const member = await message.guild.members.fetch({ user: message.author.id, force: true }).catch(() => message.member || null);
     if (member && member.roles.cache.has(NO_REVIEW_ROLE_ID)) {
-        await member.roles.remove(NO_REVIEW_ROLE_ID, '후기 작성').catch((e) => console.error('[후기 알림] 역할 제거 실패:', e.message));
+        await member.roles.remove(NO_REVIEW_ROLE_ID, '후기 작성').catch((e) => console.error('[후기 알림] 역할 제거 실패 (봇 역할이 후기 미작성 역할보다 위에 있는지 확인):', e.message));
         console.log(`[후기 알림] ${message.author.username} 후기 작성 → 역할 제거`);
     }
     if (member) await restoreRoles(member);
