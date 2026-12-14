@@ -684,6 +684,7 @@ module.exports = {
     KINDS,
     recruitInfo,
     isOpen,
+    setRecruit,
     setClient: (c) => (discordClient = c),
     onChange: (fn) => listeners.add(fn),
     counts: () => {
