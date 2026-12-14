@@ -449,14 +449,8 @@ client.once('ready', async () => {
     // (예전엔 여기서 명령어를 전부 지우고 하나씩 다시 만들었는데, 재배포가 잦으면
     //  디스코드 하루 생성 한도(200개)에 걸려서 봇 시작이 중간에 멈췄어요. 이제 아래에서 한 번에 덮어써요.)
 
-    // 예전 버전이 서버(길드) 전용으로 등록해 둔 명령어 정리 (/지급완료 중복 방지)
-    for (const g of client.guilds.cache.values()) {
-        try {
-            await g.commands.set([]);
-        } catch (error) {
-            console.error('서버 전용 명령어 정리 중 오류 발생:', error.message);
-        }
-    }
+    // (예전엔 여기서 서버 전용 명령어를 매번 지웠는데, 그러면 재배포할 때마다 다시 만들어져서
+    //  하루 생성 한도를 써 버려요. 지금은 이미 정리돼 있어서 지우지 않아요.)
 
     const logCommand = new SlashCommandBuilder()
         .setName('지급완료')
@@ -526,16 +520,15 @@ client.once('ready', async () => {
         .addUserOption(option => option.setName('유저').setDescription('이 유저가 단 반응만 제거 (비우면 그 이모지 전체 제거)').setRequired(false))
         .addChannelOption(option => option.setName('채널').setDescription('대상 채널 (비우면 서버의 모든 채널·스레드)').addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.GuildVoice, ChannelType.GuildForum, ChannelType.PublicThread, ChannelType.PrivateThread, ChannelType.AnnouncementThread).setRequired(false));
 
-    // 명령어 등록 - 한 번에 덮어쓰기 (실패해도 봇의 나머지 기능은 계속 켜져요)
-    try {
-        await client.application.commands.set([
+    // 명령어 등록 - 한 번에 덮어쓰기. 기다리지 않아요!
+    // (디스코드가 한도 때문에 몇 시간 기다리라고 해도, 사이트·티켓 같은 나머지 기능은 바로 켜져요)
+    client.application.commands
+        .set([
             logCommand, editLogCommand, dmCommand, recoverCommand, infoSetCommand, backupCommand, panelCommand, removeReactionCommand,
             ...calcCommand.commands(), ...deposit.commands(), ...reviewReminder.commands(), ...applyPanel.commands(), ...seller.commands(),
-        ]);
-        console.log('슬래시 명령어 등록 완료');
-    } catch (error) {
-        console.error('슬래시 명령어 등록 실패 (봇은 계속 동작해요):', error.message);
-    }
+        ])
+        .then(() => console.log('슬래시 명령어 등록 완료'))
+        .catch((error) => console.error('슬래시 명령어 등록 실패 (봇은 계속 동작해요):', error.message));
 
     // 티켓 / 퇴장 메시지 + 웹 대시보드 시작
     tickets.init(client);
@@ -569,8 +562,9 @@ client.once('ready', async () => {
         const logChannel = await client.channels.fetch(LOG_CHANNEL_ID).catch(() => null);
         const homeGuildId = process.env.HOME_GUILD_ID || (logChannel && logChannel.guildId) || null;
         // /전용명령어 · /판매자설정 (봇 주인 전용)
-        await ownerTools.init(client, { homeGuildId });
-        await guildTracker.init(client, { dataDir: store.DATA_DIR, homeGuildId });
+        // 명령어 등록 때문에 오래 기다릴 수 있어서 서로 막지 않게 따로 돌려요
+        ownerTools.init(client, { homeGuildId }).catch((e) => console.error('[주인] 시작 실패:', e.message));
+        guildTracker.init(client, { dataDir: store.DATA_DIR, homeGuildId }).catch((e) => console.error('[봇서버] 시작 실패:', e.message));
     } catch (e) {
         console.error('[봇서버] 시작 실패:', e);
     }
