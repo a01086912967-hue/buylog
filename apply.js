@@ -36,6 +36,8 @@ const STATUS = ['pending', 'approved', 'rejected'];
 let apps = [];
 let KEY = null;
 let recruit = { mode: 'open', start: null, end: null }; // open(항상) / closed / period
+// 디스코드(티켓) 접수를 받을지 + 안 받을 때 보여줄 안내 문구
+const DEFAULT_INTAKE_MSG = '지금은 디스코드로 진행자 신청을 받고 있지 않아요. 웹에서 접수해 주세요.';
 const listeners = new Set(); // 모집 상태가 바뀌면 디스코드 패널 갱신
 const uploads = new Map(); // token -> { accountId, kind, tmpPath, iv, mime, ext, size, name, exp }
 
@@ -103,8 +105,19 @@ function purgeDocs(app) {
 }
 
 // ---------- 모집 기간 ----------
+function intakeInfo() {
+    return { open: recruit.discordIntake !== false, msg: recruit.discordMsg || DEFAULT_INTAKE_MSG };
+}
+function setIntake(open, msg) {
+    setRecruit({ discordIntake: !!open, discordMsg: String(msg || '').trim().slice(0, 300) || null });
+}
 function recruitInfo() {
     const now = Date.now();
+    const out = recruitState(now);
+    out.intake = intakeInfo();
+    return out;
+}
+function recruitState(now) {
     if (recruit.mode === 'open') return { state: 'open', mode: 'open', start: null, end: null };
     if (recruit.mode === 'period') {
         const { start, end } = recruit;
@@ -114,9 +127,9 @@ function recruitInfo() {
     }
     return { state: 'closed', mode: 'closed', start: null, end: null };
 }
-const isOpen = () => recruitInfo().state === 'open';
+const isOpen = () => recruitState(Date.now()).state === 'open';
 function setRecruit(next) {
-    recruit = next;
+    recruit = { ...recruit, ...next };
     try {
         fs.writeFileSync(`${RECRUIT}.tmp`, JSON.stringify(recruit));
         fs.renameSync(`${RECRUIT}.tmp`, RECRUIT);
@@ -490,6 +503,18 @@ async function handleAdmin(req, res, sub, account, ctx) {
         return send(res, 200, { applications: list, counts, cats: CATS, exp: EXP });
     }
 
+    if (sub === 'applications/intake') {
+        if (req.method !== 'PUT') return send(res, 405, { error: 'method' });
+        let b;
+        try {
+            b = await readJson(req, 4 * 1024);
+        } catch (e) {
+            return send(res, 400, { error: '요청 형식이 올바르지 않아요.' });
+        }
+        setIntake(b.open !== false, b.msg);
+        logEvent(req, 'action', account, { detail: `디스코드 접수 ${b.open !== false ? '켜기' : '끄기'}` });
+        return send(res, 200, { recruit: recruitInfo() });
+    }
     if (sub === 'applications/recruit') {
         if (req.method === 'GET') return send(res, 200, { recruit: recruitInfo() });
         if (req.method !== 'PUT') return send(res, 405, { error: 'method' });
@@ -685,6 +710,8 @@ module.exports = {
     recruitInfo,
     isOpen,
     setRecruit,
+    intakeInfo,
+    setIntake,
     setClient: (c) => (discordClient = c),
     onChange: (fn) => listeners.add(fn),
     counts: () => {

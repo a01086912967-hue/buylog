@@ -155,10 +155,27 @@ const adminOnly = (i) => i.reply(eph('❌ 관리자만 클릭할 수 있습니�
 async function sendLog(guild, embed, files) {
     try {
         const ch = guild.channels.cache.get(LOG_CHANNEL_ID) || (await guild.channels.fetch(LOG_CHANNEL_ID).catch(() => null));
-        if (ch) await ch.send({ embeds: [embed], files: files && files.length ? files : undefined, allowedMentions: { parse: [] } });
+        if (ch) return await ch.send({ embeds: [embed], files: files && files.length ? files : undefined, allowedMentions: { parse: [] } });
     } catch (e) {
         console.error('[셀러] 로그 전송 실패:', e.message);
     }
+    return null;
+}
+// 티켓에서 받은 개인정보·서류 로그 지우기 (거절 / 미승인 종료 / 진행자 기간 만료)
+async function purgeLogMsgs(ids, reason, guild) {
+    if (!ids || !ids.length || !client) return;
+    const ch = await client.channels.fetch(LOG_CHANNEL_ID).catch(() => null);
+    if (!ch) return;
+    let n = 0;
+    for (const id of ids) if (await ch.messages.delete(id).then(() => true).catch(() => false)) n++;
+    if (n && guild) await sendLog(guild, new EmbedBuilder().setTitle('[인증 자료 파기 기록]').setColor(0x95a5a6).setDescription(`${reason} · 인증 자료 로그 ${n}건 삭제`));
+}
+
+// 디스코드 접수를 꺼 뒀을 때 안내
+function intakeClosedReply() {
+    const it = apply.intakeInfo();
+    const url = siteUrl();
+    return eph(it.msg, url ? { components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setLabel('웹에서 접수하기').setStyle(ButtonStyle.Link).setURL(`${url}/#/apply`))] } : {});
 }
 const field = (name, value, inline = false) => ({ name, value: String(value).slice(0, 1024) || '-', inline });
 const code = (v) => `\`\`\`\n${String(v).slice(0, 900)}\n\`\`\``;
@@ -183,7 +200,9 @@ function mainPanel() {
         .addTextDisplayComponents(text(`${recruitLine()}\n> 디스코드 진행자 \`${slotText('discord')}\`  ·  오픈채팅 진행자 \`${slotText('openchat')}\``))
         .addSeparatorComponents(new SeparatorBuilder())
         .addSectionComponents(
-            new SectionBuilder().addTextDisplayComponents(text('**디스코드에서 신청**\n-# 매체 선택 → 신청서 작성 → 내 티켓 생성')).setButtonAccessory(btn('신청하기', ButtonStyle.Primary, 'slr_main:apply'))
+            new SectionBuilder()
+                .addTextDisplayComponents(text(apply.intakeInfo().open ? '**디스코드에서 신청**\n-# 매체 선택 → 신청서 작성 → 내 티켓 생성' : '**디스코드에서 신청**\n-# 지금은 디스코드로 받지 않아요 · 웹에서 접수해 주세요'))
+                .setButtonAccessory(btn('신청하기', apply.intakeInfo().open ? ButtonStyle.Primary : ButtonStyle.Secondary, 'slr_main:apply'))
         );
     if (url) {
         c.addSectionComponents(
@@ -323,6 +342,7 @@ function slotPanel() {
 // ==================== 신청 (확인 → 매체 → 신청서) ====================
 async function startApply(i) {
     if (!apply.isOpen()) return i.reply(eph('❌ 현재 진행자 모집 기간이 아닙니다.'));
+    if (!apply.intakeInfo().open) return i.reply(intakeClosedReply());
     const mine = findTicketOf(i.user.id);
     if (mine) return i.reply(eph(`이미 진행 중인 티켓이 있어요: <#${mine}>`));
     return i.reply(
@@ -465,7 +485,10 @@ async function onAdmin(i, act, cid) {
         if (!st.days) return i.reply(eph('❌ 신청자가 아직 이용 기간을 선택하지 않았습니다.'));
         const { days, price, media } = st;
         const key = `KEY-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
-        db.licenses[key] = { days, media, used: false, userId: null, expiresAt: null };
+        db.licenses[key] = { days, media, used: false, userId: null, expiresAt: null, applicantId: st.userId };
+        st.licensed = true;
+        db.docLogs = db.docLogs || {};
+        db.docLogs[st.userId] = { ids: st.logMsgs || [], until: Date.now() + (days + 7) * DAY }; // 코드 등록하면 만료일로 바뀌어요
         save();
         await channel.send({ embeds: [new EmbedBuilder().setTitle('입금이 완료되었습니다').setColor(0x2ecc71).setDescription(`${applicant} 님의 입금이 확인되어 **진행자 신청이 승인**되었습니다!`)] });
         await channel.send({
@@ -504,6 +527,8 @@ async function onAdmin(i, act, cid) {
     if (act === 'close') {
         await i.reply('5초 후 티켓 채널이 삭제됩니다...');
         await sendLog(i.guild, new EmbedBuilder().setTitle('[티켓 종결 기록]').setColor(0x95a5a6).addFields(field('신청자', who, true), field('종결 처리자', `${i.user}`, true)).setFooter({ text: `티켓 채널명: ${channel.name}` }));
+        const stClose = db.tickets[cid];
+        if (stClose && !stClose.licensed) await purgeLogMsgs(stClose.logMsgs, '승인 전 티켓 종료', i.guild);
         setTimeout(async () => {
             delete db.tickets[cid];
             save();
@@ -524,6 +549,12 @@ async function onReason(i, act, cid) {
         .addFields(field(hold ? '보류 사유 및 안내' : '거절 사유', code(reason)));
     await channel.send({ content: `${applicant}`, embeds: [e] });
     await i.editReply(hold ? '보류 처리가 완료되었습니다.' : '거절 처리가 완료되었습니다.');
+    const st = db.tickets[cid];
+    if (!hold && st && !st.licensed) {
+        await purgeLogMsgs(st.logMsgs, '신청 거절', i.guild);
+        st.logMsgs = [];
+        save();
+    }
     return sendLog(i.guild, new EmbedBuilder().setTitle(hold ? '[신청 보류 기록]' : '[신청 거절 기록]').setColor(hold ? 0xe67e22 : 0xe74c3c)
         .addFields(field('신청자', `${applicant} (${applicant.id})`, true), field('처리 관리자', `${i.user}`, true), field(hold ? '보류 사유' : '거절 사유', code(reason))).setFooter({ text: `티켓 채널: ${channel.name}` }));
 }
@@ -562,7 +593,9 @@ async function onLicense(i) {
     if (lic.used) return i.editReply('❌ 이미 사용된 라이센스 코드입니다.');
     const expiresAt = Date.now() + lic.days * DAY;
     Object.assign(lic, { used: true, userId: i.user.id, expiresAt });
-    db.users[i.user.id] = { media: lic.media, guildId: i.guild.id, code: key, expiresAt };
+    db.users[i.user.id] = { media: lic.media, guildId: i.guild.id, code: key, expiresAt, applicantId: lic.applicantId || i.user.id };
+    db.docLogs = db.docLogs || {};
+    if (db.docLogs[lic.applicantId || i.user.id]) db.docLogs[lic.applicantId || i.user.id].until = expiresAt;
     save();
     const role = i.guild.roles.cache.get(LICENSE_ROLE_ID);
     if (role) await i.member.roles.add(role).catch((e) => console.error('[셀러] 역할 지급 실패:', e.message));
@@ -598,6 +631,14 @@ async function checkExpired() {
         delete db.users[uid];
         save();
     }
+    // 진행자 기간이 끝난 인증 자료 로그 지우기
+    for (const [uid, d] of Object.entries(db.docLogs || {})) {
+        if (d.until && now >= d.until) {
+            await purgeLogMsgs(d.ids, '진행자 기간 종료', client.guilds.cache.first());
+            delete db.docLogs[uid];
+            save();
+        }
+    }
 }
 
 // ==================== 메시지 (동의 / 인증 자료 / 이중창) ====================
@@ -612,6 +653,12 @@ function guideEmbed(st) {
             field('3. 거래 인증',
                 '아래 정보를 사진 또는 링크로 보내주세요.\n\nㆍ 네이버 카페, 옾챗, 디코 등 거래 내역이 확인 가능한 링크 또는 사진을 보내주세요\nㆍ 첫 거래 날짜가 확인 가능하면 함께 보내주세요\n\n⚠️ **주의사항**\n모두 현시각과 다를 시, 인정이 되지 않습니다. 도용, 합성 및 AI 의심이 날 경우, 위 방법과 다른 인증 수단을 요청할 수 있으니, 이 점 참고해 주시길 바랍니다.\n\n📌 **중요**: 정보를 제출하실 때는 반드시 **봇을 멘션(@봇)**하고 메시지나 사진을 작성해 주세요!')
         );
+    e.addFields(field('4. 가족관계증명서 · 납세증명서 (파일)',
+        'ㆍ **가족관계증명서**: 정부24 또는 대법원 전자가족관계등록시스템에서 \'일반\' 증명서로 발급\n' +
+        'ㆍ **납세증명서**: 홈택스(국세) 또는 정부24·위택스(지방세)에서 발급\n\n' +
+        '두 서류 모두 **주민등록번호 뒷자리를 비공개**로 발급하고, 발급받은 **PDF 파일 그대로** 봇을 멘션해서 올려 주세요. (캡처 사진도 가능)\n' +
+        '문서확인번호가 보여야 하고, 발급일 7일 이내만 인정돼요.\n\n' +
+        '※ 서류와 인증 자료는 진행자 기간 동안만 보관하고, 거절되거나 기간이 끝나면 바로 파기해요.'));
     if (st.needsStock) e.addFields(stockField());
     return e;
 }
@@ -892,6 +939,8 @@ function adminPanel() {
         .addSeparatorComponents(new SeparatorBuilder())
         .addTextDisplayComponents(text(
             `**모집** · ${recruitLine()}\n**설정된 기간** · ${period}\n` +
+            `**디스코드 접수** · ${apply.intakeInfo().open ? '받는 중' : '안 받음 (웹에서만)'}\n` +
+            (apply.intakeInfo().open ? '' : `-# 안내 문구: ${apply.intakeInfo().msg}\n`) +
             `**진행자 자리** · 디스코드 \`${slotText('discord')}\` · 오픈채팅 \`${slotText('openchat')}\`\n` +
             `**이용 금액** · 디스코드 ${priceShort('discord')}\n　　　　　　 오픈채팅 ${priceShort('openchat')}`
         ))
@@ -910,6 +959,8 @@ function adminPanel() {
                 btn('모집 종료', ButtonStyle.Danger, 'close')
             ),
             new ActionRowBuilder().addComponents(
+                btn(apply.intakeInfo().open ? '디코 접수 끄기' : '디코 접수 켜기', apply.intakeInfo().open ? ButtonStyle.Danger : ButtonStyle.Success, 'intake'),
+                btn('안내 문구', ButtonStyle.Secondary, 'intakemsg'),
                 btn('자리 설정', ButtonStyle.Secondary, 'slots'),
                 btn('가격 설정', ButtonStyle.Secondary, 'prices'),
                 btn('새로고침', ButtonStyle.Secondary, 'refresh')
@@ -966,6 +1017,12 @@ function cfgModal(kind) {
             ti('end', '마감 (날짜만 쓰면 그날 23:59)', r.mode === 'period' ? toKstText(r.end) : '', '예: 2026-12-20 23:59 / 12-20')
         );
     }
+    if (kind === 'intakemsg') {
+        const t = new TextInputBuilder().setCustomId('msg').setLabel('디스코드 접수를 끄면 보여줄 문구').setStyle(TextInputStyle.Paragraph).setRequired(false).setMaxLength(300)
+            .setPlaceholder('비우면 기본 문구: 지금은 디스코드로 진행자 신청을 받고 있지 않아요. 웹에서 접수해 주세요.')
+            .setValue(apply.intakeInfo().msg);
+        return new ModalBuilder().setCustomId('slr_cfgm:intakemsg').setTitle('디스코드 접수 안내 문구').addComponents(new ActionRowBuilder().addComponents(t));
+    }
     if (kind === 'slots') {
         return new ModalBuilder().setCustomId('slr_cfgm:slots').setTitle('진행자 자리 설정').addComponents(
             ti('dt', '디스코드 전체 자리', db.slots.discord.total, '예: 5'),
@@ -983,7 +1040,13 @@ function cfgModal(kind) {
 
 async function onCfg(i, act) {
     if (!isAdmin(i.member)) return adminOnly(i);
-    if (act === 'period' || act === 'slots' || act === 'prices') return i.showModal(cfgModal(act));
+    if (act === 'period' || act === 'slots' || act === 'prices' || act === 'intakemsg') return i.showModal(cfgModal(act));
+    if (act === 'intake') {
+        const it = apply.intakeInfo();
+        apply.setIntake(!it.open, apply.intakeInfo().msg);
+        await i.update({ components: [adminPanel()] });
+        return sendLog(i.guild, new EmbedBuilder().setTitle('[진행자 설정 변경]').setColor(PINK).setDescription(`디스코드 접수 ${it.open ? '끄기 (웹에서만 받기)' : '켜기'}\n처리: ${i.user}`));
+    }
     if (act === 'open' || act === 'close') {
         apply.setRecruit({ mode: act === 'open' ? 'open' : 'closed', start: null, end: null });
         await i.update({ components: [adminPanel()] });
@@ -996,7 +1059,10 @@ async function onCfgModal(i, kind) {
     if (!isAdmin(i.member)) return adminOnly(i);
     const v = (k) => i.fields.getTextInputValue(k);
     let msg;
-    if (kind === 'period') {
+    if (kind === 'intakemsg') {
+        apply.setIntake(apply.intakeInfo().open, v('msg'));
+        msg = `디스코드 접수 안내 문구: ${apply.intakeInfo().msg}`;
+    } else if (kind === 'period') {
         let start, end;
         try {
             start = parseKst(v('start')) || Date.now();
@@ -1134,7 +1200,11 @@ async function handleMessage(message) {
         const log = new EmbedBuilder().setTitle(`[개인정보 인증 서류 제출 #${n}]`).setColor(0x3498db).setTimestamp()
             .setDescription(`**신청자**: ${message.author} (${message.author.id})\n**채널**: ${message.channel}\n**신청 매체**: ${MEDIA_LABEL[st.media]}`);
         if (text) log.addFields(field('제출 내용', text.slice(0, 1000)));
-        await sendLog(message.guild, log, files);
+        const lm = await sendLog(message.guild, log, files);
+        if (lm) {
+            st.logMsgs = [...(st.logMsgs || []), lm.id];
+            save();
+        }
         await message.channel.send({
             content: n === 1
                 ? `${message.author} 님, 제출해 주신 인증 자료가 접수되었습니다.\n<@&${ADMIN_ROLE_ID}> 확인 후 승인해 드립니다. 추가로 제출할 자료가 있으면 봇을 멘션해서 계속 보내주세요.`
@@ -1415,6 +1485,7 @@ async function handle(i) {
         } else if (kind === 'slr_apply') {
             if (a === 'no') await i.update({ content: '신청이 취소되었습니다.', components: [] });
             else if (!apply.isOpen()) await i.reply(eph('❌ 현재 진행자 모집 기간이 아닙니다.'));
+            else if (!apply.intakeInfo().open) await i.update({ content: apply.intakeInfo().msg, components: intakeClosedReply().components || [] });
             else await i.update({
                 content: '**판매를 진행할 곳의 매체를 선택해 주세요.**',
                 components: [new ActionRowBuilder().addComponents(
@@ -1424,6 +1495,7 @@ async function handle(i) {
             });
         } else if (kind === 'slr_media') {
             if (!apply.isOpen()) await i.reply(eph('❌ 현재 진행자 모집 기간이 아닙니다.'));
+            else if (!apply.intakeInfo().open) await i.reply(intakeClosedReply());
             else await i.showModal(applyModal(a));
         } else if (kind === 'slr_tinfo') {
             await i.reply({ embeds: [infoEmbed(a)], flags: MessageFlags.Ephemeral });
@@ -1450,6 +1522,7 @@ async function handle(i) {
         if (kind === 'slr_form') {
             await i.deferReply({ flags: MessageFlags.Ephemeral });
             if (!apply.isOpen()) { await i.editReply('❌ 현재 진행자 모집 기간이 아닙니다.'); return true; }
+            if (!apply.intakeInfo().open) { const r = intakeClosedReply(); await i.editReply({ content: r.content, components: r.components || [] }); return true; }
             if (slotLeft(a) <= 0) { await i.editReply(`❌ ${MEDIA_LABEL[a]} 진행자 자리가 마감되었습니다.`); return true; }
             const mine = findTicketOf(i.user.id);
             if (mine) { await i.editReply(`이미 진행 중인 티켓이 있어요: <#${mine}>`); return true; }
