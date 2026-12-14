@@ -7,6 +7,7 @@
 //  → 구매로그를 늦게(하루 뒤 등) 띄워도 그 티켓 안에서 쓴 후기는 인정돼요.
 // 구매자가 후기 채널에 글을 쓰면 역할은 자동으로 빠져요.
 // "후기 미작성" 역할이 있는 사람은 서버 규칙 / 후기 / 공지 / 후기-미작성 채널만 보여요.
+//  → 서버 회원 역할이 있으면 다 보이기 때문에, 미작성인 동안 서버 회원 역할을 빼두고 후기 쓰면 돌려줘요.
 //
 // 명령어 (관리자)
 //  /후기관리 점검   - 이미 후기를 썼는데 역할을 받은 사람 찾아서 역할 빼기
@@ -21,6 +22,8 @@ const store = require('./store');
 // ---------- 설정 ----------
 const REVIEW_CHANNEL_ID = '1457384179535712473';   // 후기 채널 (사람이 직접 쓰는 곳)
 const NO_REVIEW_ROLE_ID = '1550129139086794852';   // 후기 안 쓴 사람에게 주는 역할
+// 후기 미작성인 동안 잠깐 빼둘 역할 (이 역할이 있으면 채널이 다 보여서) - 후기 쓰면 다시 돌려줘요
+const TAKE_ROLE_IDS = ['1456735270119411734'];     // 서버 회원 (인증 역할)
 const WAIT_MS = 20 * 60 * 1000;                    // 지급완료 후 이 시간 안에 후기가 없으면 알림 (20분)
 const CHECK_EVERY_MS = 60 * 1000;                  // 1분마다 확인
 const FALLBACK_LOOKBACK_MS = 48 * 60 * 60 * 1000;  // 티켓 연 시간을 모를 때: 구매로그 48시간 전부터 쓴 후기 인정
@@ -33,6 +36,7 @@ const FLAG_V2 = 1 << 15;
 const FLAG_EPHEMERAL = 1 << 6;
 const META_CHECKS = 'reviewChecks';  // 확인 대기 목록
 const META_WROTE = 'reviewWrote';    // 유저별 마지막 후기 작성 시간 (예전 데이터 호환용)
+const META_TAKEN = 'reviewTaken';    // userId -> 빼둔 역할 ID 목록 (돌려주기용)
 const META_CFG = 'reviewCfg';        // { rulesChannelId, noticeChannelId, reminderChannelId, retroDone }
 
 let client = null;
@@ -159,6 +163,42 @@ function pingPayload(guild, mention, extra) {
     };
 }
 
+// ---------- 서버 회원 역할 잠깐 빼기 / 돌려주기 ----------
+// 후기 미작성 역할이 있는 동안 서버 회원 역할을 빼둬요 (인증을 다시 해서 받아도 또 빼요)
+async function stripRoles(member) {
+    if (!member || !member.roles.cache.has(NO_REVIEW_ROLE_ID)) return;
+    const has = TAKE_ROLE_IDS.filter((id) => member.roles.cache.has(id));
+    if (!has.length) return;
+    const taken = getMap(META_TAKEN);
+    taken[member.id] = [...new Set([...(taken[member.id] || []), ...has])];
+    store.setMeta(META_TAKEN, taken);
+    await member.roles.remove(has, '후기 미작성 - 채널 숨김 (후기 쓰면 돌려줌)').catch((e) => console.error('[후기] 회원 역할 빼기 실패:', e.message));
+}
+
+// 후기 미작성 역할이 없어졌으면 빼둔 역할 돌려주기
+async function restoreRoles(member) {
+    if (!member || member.roles.cache.has(NO_REVIEW_ROLE_ID)) return;
+    const taken = getMap(META_TAKEN);
+    const ids = (taken[member.id] || []).filter((id) => member.guild.roles.cache.has(id) && !member.roles.cache.has(id));
+    if (taken[member.id]) { delete taken[member.id]; store.setMeta(META_TAKEN, taken); }
+    if (ids.length) {
+        await member.roles.add(ids, '후기 작성 - 역할 돌려줌').catch((e) => console.error('[후기] 회원 역할 돌려주기 실패:', e.message));
+        console.log(`[후기] ${member.user.username} 회원 역할 돌려줌`);
+    }
+}
+
+// 역할이 바뀔 때마다: 미작성 역할 생기면 회원 역할 빼고, 없어지면 돌려주기 (관리자가 직접 줘도/빼도 동작)
+async function onMemberUpdate(oldM, newM) {
+    if (!newM.guild.roles.cache.has(NO_REVIEW_ROLE_ID)) return;
+    const hasNow = newM.roles.cache.has(NO_REVIEW_ROLE_ID);
+    if (hasNow) {
+        if (TAKE_ROLE_IDS.some((id) => newM.roles.cache.has(id))) await stripRoles(newM);
+        if (oldM && !oldM.partial && !oldM.roles.cache.has(NO_REVIEW_ROLE_ID)) await pingOne(newM.guild, newM.id).catch(() => {});
+    } else if (getMap(META_TAKEN)[newM.id]) {
+        await restoreRoles(newM);
+    }
+}
+
 // ---------- 후기-미작성 채널 ----------
 async function ensureReminderChannel(guild) {
     const cfg = getCfg();
@@ -270,13 +310,15 @@ async function retroCheck(guild) {
     for (const member of role.members.values()) {
         const mine = store.purchasesOf(member.id, 1000).list.filter((p) => !p.guildId || p.guildId === guild.id);
         const last = mine[0]; // 최신 구매
-        if (!last) { result.noRecord.push(member); continue; }
+        if (!last) { result.noRecord.push(member); await stripRoles(member); continue; }
         const since = sinceForPurchase(last);
         if (await wroteSince(guild, member.id, since)) {
             await member.roles.remove(NO_REVIEW_ROLE_ID, '이미 후기 작성함 (점검)').catch((e) => console.error('[후기] 역할 제거 실패:', e.message));
+            await restoreRoles(member);
             result.fixed.push(member);
         } else {
             result.still.push(member);
+            await stripRoles(member);
         }
     }
     // 대기 중인 확인 목록도 이미 후기를 썼으면 정리
@@ -303,7 +345,7 @@ async function checkDue() {
             const already = member.roles.cache.has(NO_REVIEW_ROLE_ID);
             if (!already) await member.roles.add(NO_REVIEW_ROLE_ID, '후기 미작성').catch((e) => console.error('[후기 알림] 역할 지급 실패:', e.message));
             await member.send(dmPayload(guild, r)).catch(() => console.log(`[후기 알림] ${member.user.username} DM 막힘`));
-            if (!already) await pingOne(guild, member.id); // 새로 생긴 미작성자 멘션
+            // 회원 역할 빼기 + 새로 생긴 미작성자 멘션은 역할 변경 감지(onMemberUpdate)에서 처리해요
             console.log(`[후기 알림] ${member.user.username} 후기 미작성 → 역할 지급 + DM + 멘션`);
         } catch (e) {
             console.error('[후기 알림] 오류:', e.message);
@@ -324,6 +366,7 @@ async function onMessage(message) {
         await member.roles.remove(NO_REVIEW_ROLE_ID, '후기 작성').catch((e) => console.error('[후기 알림] 역할 제거 실패:', e.message));
         console.log(`[후기 알림] ${message.author.username} 후기 작성 → 역할 제거`);
     }
+    if (member) await restoreRoles(member);
 }
 
 // 새 채널이 생기면 후기 미작성 역할에게 숨기기
@@ -432,6 +475,12 @@ async function startGuild(guild) {
         await retroCheck(guild).catch((e) => console.error('[후기] 점검 오류:', e.message));
         setCfg({ retroDone: true });
     }
+    // 지금 후기 미작성 역할이 있는 사람은 회원 역할 빼두기 / 역할 없는데 빼둔 게 남은 사람은 돌려주기
+    await guild.members.fetch().catch(() => null);
+    for (const m of guild.members.cache.values()) {
+        if (m.roles.cache.has(NO_REVIEW_ROLE_ID)) await stripRoles(m);
+        else if (getMap(META_TAKEN)[m.id]) await restoreRoles(m);
+    }
     // 채널을 새로 만들었으면 남은 미작성자 전체 멘션
     if (created) await pingAll(guild).catch((e) => console.error('[후기] 전체 멘션 실패:', e.message));
 }
@@ -441,6 +490,7 @@ function init(c, o = {}) {
     opts = { ...opts, ...o };
     client.on('messageCreate', (m) => onMessage(m).catch(() => {}));
     client.on('channelCreate', (ch) => onChannelCreate(ch).catch(() => {}));
+    client.on('guildMemberUpdate', (o, n) => onMemberUpdate(o, n).catch((e) => console.error('[후기] 역할 변경 처리 오류:', e.message)));
     (async () => {
         for (const guild of client.guilds.cache.values()) {
             await startGuild(guild).catch((e) => console.error('[후기] 시작 오류:', e.message));
