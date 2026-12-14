@@ -377,7 +377,7 @@ async function completePurchase({ guild, channel, buyer, kind, item, count, pric
 
     // 20분 안에 후기 채널에 후기를 안 쓰면 "후기 미작성" 역할 + DM 안내
     try {
-        reviewReminder.schedule({ guildId: guild.id, buyerId: buyer.id, purchaseId, summary: buildSummary(kind, item, count) });
+        reviewReminder.schedule({ guildId: guild.id, buyerId: buyer.id, purchaseId, summary: buildSummary(kind, item, count), ticketOpenTs: channel && channel.createdTimestamp });
     } catch (e) {
         console.error('[후기 알림] 예약 실패:', e.message);
     }
@@ -539,7 +539,7 @@ client.once('ready', async () => {
     await client.application.commands.create(backupCommand);
     await client.application.commands.create(panelCommand);
     await client.application.commands.create(removeReactionCommand);
-    for (const c of [...calcCommand.commands(), ...deposit.commands()]) await client.application.commands.create(c);
+    for (const c of [...calcCommand.commands(), ...deposit.commands(), ...reviewReminder.commands()]) await client.application.commands.create(c);
     console.log('슬래시 명령어 등록 완료');
 
     // 티켓 / 퇴장 메시지 + 웹 대시보드 시작
@@ -548,7 +548,7 @@ client.once('ready', async () => {
     web.start(client);
     weekly.start(client);
     // 티켓툴 티켓이 열리면 구매로그 설정 패널 자동 생성 (판매자 역할 / 관리자만 사용)
-    reviewReminder.init(client); // 후기 미작성 알림 (역할 + DM)
+    reviewReminder.init(client, { isAdmin: (member) => !!member && isAdmin(member) }); // 후기 미작성 (역할 + DM + 멘션 채널 + 채널 숨김)
     dmSend.init({ isAdmin: (member) => !!member && isAdmin(member) }); // /dm보내기
 
     // 구매로그 수정 (/구매로그수정, 티켓 패널 [구매로그 수정] 버튼)
@@ -590,6 +590,9 @@ client.on('interactionCreate', async interaction => {
     if (await deposit.handle(interaction, { canUse: (i) => calcCommand.canUse(i, CALCULATOR_ROLE_ID, isAdmin) }).catch((e) => { console.error('[입금안내] 오류:', e); return true; })) return;
     // /봇서버 (목록 / 정보 / 기록 / 나가기 / 차단 / 알림채널)
     if (await guildTracker.handleInteraction(interaction).catch((e) => { console.error('[봇서버] 오류:', e); return true; })) return;
+
+    // /후기관리 (점검 / 멘션 / 잠금적용 / 설정 / 상태)
+    if (await reviewReminder.handleInteraction(interaction).catch((e) => { console.error('[후기관리] 오류:', e); return true; })) return;
 
     // 티켓 (패널 버튼·선택기 / 양식 / 닫기 / 다시 열기 / 삭제) - 대시보드에서 설정한 대로 동작
     if (await tickets.handleInteraction(interaction)) return;
