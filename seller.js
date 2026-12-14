@@ -641,6 +641,122 @@ async function checkExpired() {
     }
 }
 
+
+// ==================== 인증 방법 안내 이미지 ("동의" 입력하면 보내요) ====================
+function verifySections(needsStock) {
+    const sec = [
+        ['계좌 인증', [['', '은행명 (서로 다른 은행)'], ['', '계좌번호 (가상계좌 불가, 2개 이상)'], ['', '예금주명']]],
+        ['전화번호 인증', [['아이폰', '설정 → "전화" 검색 → 내 번호가 보이는 화면'], ['안드로이드', '설정 → 휴대전화 정보 → 상태 정보 (SIM 상태)'], ['', '봇과 대화 중인 채팅창이 함께 보이게 화면 녹화']]],
+        ['거래 인증', [['', '카페 · 오픈채팅 · 디스코드 거래 내역 링크 또는 사진'], ['', '첫 거래 날짜를 알 수 있으면 함께 보내 주세요']]],
+        ['가족관계증명서 · 납세증명서', [['가족관계', "정부24 또는 대법원 전자가족관계등록 '일반' 증명서"], ['납세', '홈택스(국세) 또는 정부24 · 위택스(지방세)'], ['', '주민등록번호 뒷자리는 비공개로 발급'], ['', 'PDF 파일 그대로 · 문서확인번호 보이게 · 발급 7일 이내']]],
+    ];
+    if (needsStock) sec.push(['재고 인증', [['로벅스', '보유 로벅스 수량 + 계정 닉네임이 보이는 화면'], ['인게임', '게임명 · 닉네임 · 아이템 · 수량이 보이는 인벤토리'], ['', '봇과 대화 중인 채팅창이 함께 보이게']]]);
+    return sec;
+}
+
+function renderVerifyCard(needsStock) {
+    const { createCanvas } = require('@napi-rs/canvas');
+    fonts();
+    const W = 1080, PAD = 56, CP = 36;
+    const F = (size, bold = true) => `${size}px ${bold ? 'SLRB' : 'SLR'}, sans-serif`;
+    const ink = 'rgb(74,60,80)', soft = 'rgb(140,120,145)', pink = 'rgb(224,98,138)';
+    const sections = verifySections(needsStock);
+    const notes = ['모든 자료는 지금 시각이 보여야 해요. 시각이 다르면 인정되지 않아요.', '도용 · 합성 · AI 의심이 들면 다른 인증 방법을 요청할 수 있어요.', '자료와 서류는 진행자 기간 동안만 보관하고, 거절되거나 기간이 끝나면 바로 파기해요.'];
+
+    const m = createCanvas(10, 10).getContext('2d');
+    const wrap = (text, font, width) => {
+        m.font = font;
+        const out = [];
+        let line = '';
+        for (const ch of String(text)) {
+            if (m.measureText(line + ch).width > width && line) {
+                const sp = line.lastIndexOf(' ');
+                if (sp > 0) { out.push(line.slice(0, sp)); line = line.slice(sp + 1) + ch; } else { out.push(line); line = ch; }
+            } else line += ch;
+        }
+        if (line) out.push(line);
+        return out;
+    };
+    const LABEL_W = 150, LH = 40, innerW = W - PAD * 2 - CP * 2;
+    // 레이아웃 계산
+    const layout = sections.map(([title, items]) => {
+        const rows = items.map(([label, text]) => ({ label, lines: wrap(text, F(26, false), innerW - 26 - (label ? LABEL_W : 0)) }));
+        const h = CP + 46 + 14 + rows.reduce((n, r) => n + r.lines.length * LH + 8, 0) + CP - 8;
+        return { title, rows, h };
+    });
+    const noteLines = notes.map((n) => wrap(n, F(24, false), innerW - 26));
+    const noteH = CP + 40 + 12 + noteLines.reduce((n, l) => n + l.length * 36 + 6, 0) + CP - 6;
+    const HEAD = 230, GAP = 22;
+    const H = HEAD + layout.reduce((n, l) => n + l.h + GAP, 0) + noteH + 90;
+
+    const cv = createCanvas(W, H);
+    const g = cv.getContext('2d');
+    const grad = g.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, 'rgb(255,226,237)');
+    grad.addColorStop(1, 'rgb(230,234,255)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, W, H);
+    const circle = (x, y, r, c) => { g.fillStyle = c; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); };
+    circle(60, 40, 200, 'rgba(255,255,255,.35)');
+    circle(1040, 120, 120, 'rgba(255,182,193,.25)');
+    circle(1000, H - 40, 220, 'rgba(255,255,255,.3)');
+    const rr = (x, y, w, h, r, c) => { g.fillStyle = c; g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); };
+    const txt = (t, x, y, font, color, align = 'left') => { g.font = font; g.fillStyle = color; g.textAlign = align; g.textBaseline = 'top'; g.fillText(t, x, y); g.textAlign = 'left'; };
+
+    txt('SODDU SHOP', W / 2, 56, F(24), pink, 'center');
+    txt('진행자 인증 방법', W / 2, 92, F(52), ink, 'center');
+    txt('봇을 멘션(@봇)해서 하나씩 올려 주세요 · 여러 번 나눠서 올려도 돼요', W / 2, 166, F(25, false), soft, 'center');
+
+    let y = HEAD;
+    layout.forEach((l, idx) => {
+        rr(PAD + 3, y + 5, W - PAD * 2, l.h, 30, 'rgba(230,200,215,.7)');
+        rr(PAD, y, W - PAD * 2, l.h, 30, '#fff');
+        const x = PAD + CP;
+        rr(x, y + CP, 46, 46, 14, 'rgb(255,225,234)');
+        txt(String(idx + 1), x + 23, y + CP + 7, F(26), pink, 'center');
+        txt(l.title, x + 64, y + CP + 4, F(32), ink);
+        let yy = y + CP + 46 + 14;
+        for (const r of l.rows) {
+            circle(x + 8, yy + 19, 5, 'rgb(255,143,177)');
+            let tx = x + 26;
+            if (r.label) { txt(r.label, tx, yy, F(26), ink); tx += LABEL_W; }
+            r.lines.forEach((ln, k) => txt(ln, tx, yy + k * LH, F(26, false), ink));
+            yy += r.lines.length * LH + 8;
+        }
+        y += l.h + GAP;
+    });
+    rr(PAD, y, W - PAD * 2, noteH, 30, 'rgb(255,245,226)');
+    txt('꼭 확인해 주세요', PAD + CP, y + CP, F(28), 'rgb(150,110,20)');
+    let ny = y + CP + 40 + 12;
+    noteLines.forEach((lines) => {
+        circle(PAD + CP + 8, ny + 17, 5, 'rgb(220,170,60)');
+        lines.forEach((ln, k) => txt(ln, PAD + CP + 26, ny + k * 36, F(24, false), 'rgb(120,90,20)'));
+        ny += lines.length * 36 + 6;
+    });
+    txt('자세한 설명은 사이트의 진행자 인증 방법 페이지에서 볼 수 있어요', W / 2, H - 58, F(22, false), soft, 'center');
+    return cv.toBuffer('image/png');
+}
+
+async function sendVerifyGuide(channel, st) {
+    const url = siteUrl();
+    try {
+        const file = new AttachmentBuilder(renderVerifyCard(st.needsStock), { name: 'verify.png' });
+        const c = new ContainerBuilder()
+            .setAccentColor(PINK)
+            .addTextDisplayComponents(new TextDisplayBuilder().setContent('## 인증 자료 제출 안내\n-# 아래 순서대로 **봇을 멘션(@봇)**해서 올려 주세요 · 여러 번 나눠서 올려도 돼요'))
+            .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL('attachment://verify.png')));
+        if (url) {
+            c.addActionRowComponents(new ActionRowBuilder().addComponents(
+                new ButtonBuilder().setLabel('사이트에서 크게 보기').setStyle(ButtonStyle.Link).setURL(`${url}/#/seller-verify`)
+            ));
+        }
+        await channel.send({ components: [c], files: [file], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
+    } catch (e) {
+        console.error('[셀러] 안내 이미지 실패, 글로 보내요:', e.message);
+        await channel.send({ embeds: [guideEmbed(st)] });
+    }
+}
+
 // ==================== 메시지 (동의 / 인증 자료 / 이중창) ====================
 function guideEmbed(st) {
     const e = new EmbedBuilder().setTitle('개인정보 및 거래 인증 절차 안내').setColor(0x3498db)
@@ -1169,13 +1285,7 @@ async function handleMessage(message) {
     if (message.content.trim() === '동의' && !st.agreed) {
         st.agreed = true;
         save();
-        const e = guideEmbed(st);
-        const payload = { embeds: [e] };
-        if (fs.existsSync(GUIDE_IMAGE)) {
-            payload.files = [new AttachmentBuilder(GUIDE_IMAGE, { name: 'guide.png' })];
-            e.setImage('attachment://guide.png');
-        }
-        await message.channel.send(payload);
+        await sendVerifyGuide(message.channel, st);
         return true;
     }
 
@@ -1564,4 +1674,4 @@ function init(c, opts = {}) {
     scanExports().catch((e) => console.error('[셀러] 가져오기 확인 오류:', e.message));
 }
 
-module.exports = { init, commands, handle, handleMessage, mainPanel, __test: { mainPanel, slotPanel, renderSlotCard, guideEmbed, infoEmbed, db: () => db } };
+module.exports = { init, commands, handle, handleMessage, mainPanel, __test: { renderVerifyCard, mainPanel, slotPanel, renderSlotCard, guideEmbed, infoEmbed, db: () => db } };
