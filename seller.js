@@ -129,7 +129,7 @@ const INFO_HEAD = {
 };
 const infoEmbed = (media) =>
     new EmbedBuilder().setColor(PINK).setDescription(
-        `${INFO_HEAD[media]}\n\n\n୨୧ 진행자 비용\n${priceLines(media)}\n\n୨୧ 현재 진행자 **${slotText(media)}** (남은 자리 ${slotLeft(media)}개)\n\n-# 최대 14일까지만 신청됩니다.`
+        `${INFO_HEAD[media]}\n\n\n୨୧ 진행자 비용\n${priceLines(media)}\n\n୨୧ 현재 진행자 **${slotText(media)}** (남은 자리 ${slotLeft(media)}개)\n\n-# ${priceNote()}\n-# 최대 14일까지만 신청됩니다.`
     );
 
 function stockField() {
@@ -642,6 +642,131 @@ async function checkExpired() {
 }
 
 
+
+// ==================== 조건 · 가격 안내 이미지 ====================
+const DEFAULT_PRICE_NOTE = '진행자 인원이 늘어날 때마다 가격이 인상돼요.';
+const priceNote = () => db.priceNote || DEFAULT_PRICE_NOTE;
+const CONDITIONS = {
+    discord: ['거래 내역 1,000개 이상', '현재 소유 자금 300만 원 이상 (코인 · 게임 아이템 제외)', '디스코드 판 관련 논란 · 악역 이력이 없는 분'],
+    openchat: ['타 오픈채팅방 진행자 · 관리자 X', '거래 내역 2,000개 이상', '현재 소유 자금 300만 원 이상 (코인 · 게임 아이템 제외)', '거래 이력이 깨끗하고 신뢰할 수 있는 분'],
+};
+
+function renderInfoCard(only) {
+    const { createCanvas } = require('@napi-rs/canvas');
+    fonts();
+    const medias = only ? [only] : ['discord', 'openchat'];
+    const W = 1080, PAD = 56, GAPX = 24, CP = 32;
+    const colW = medias.length === 2 ? (W - PAD * 2 - GAPX) / 2 : W - PAD * 2;
+    const F = (size, bold = true) => `${size}px ${bold ? 'SLRB' : 'SLR'}, sans-serif`;
+    const ink = 'rgb(74,60,80)', soft = 'rgb(140,120,145)', pink = 'rgb(224,98,138)';
+    const accent = { discord: 'rgb(114,137,218)', openchat: 'rgb(245,184,46)' };
+    const m = createCanvas(10, 10).getContext('2d');
+    const wrap = (text, font, width) => {
+        m.font = font;
+        const out = [];
+        let line = '';
+        for (const ch of String(text)) {
+            if (m.measureText(line + ch).width > width && line) {
+                const sp = line.lastIndexOf(' ');
+                if (sp > 0) { out.push(line.slice(0, sp)); line = line.slice(sp + 1) + ch; } else { out.push(line); line = ch; }
+            } else line += ch;
+        }
+        if (line) out.push(line);
+        return out;
+    };
+    const inner = colW - CP * 2;
+    const cols = medias.map((md) => {
+        const conds = CONDITIONS[md].map((c) => wrap(c, F(24, false), inner - 22));
+        const condH = conds.reduce((n, l) => n + l.length * 34 + 8, 0);
+        const prices = pricesOf(md);
+        return { md, conds, condH, prices };
+    });
+    // 카드 높이: 제목 + 조건 + 가격표 + 자리
+    const cardH = Math.max(...cols.map((c) => CP + 8 + 50 + 26 + 34 + c.condH + 20 + 34 + c.prices.length * 52 + 18 + 44 + CP));
+    const noteLines = [priceNote(), '최대 14일까지만 신청할 수 있어요.'].map((t) => wrap(t, F(24, false), W - PAD * 2 - CP * 2 - 22));
+    const noteH = CP + noteLines.reduce((n, l) => n + l.length * 36 + 6, 0) + CP - 6;
+    const HEAD = 220;
+    const H = HEAD + cardH + 24 + noteH + 70;
+
+    const cv = createCanvas(W, H);
+    const g = cv.getContext('2d');
+    const grad = g.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, 'rgb(255,226,237)');
+    grad.addColorStop(1, 'rgb(230,234,255)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, W, H);
+    const circle = (x, y, r, c) => { g.fillStyle = c; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); };
+    circle(60, 40, 200, 'rgba(255,255,255,.35)');
+    circle(1040, 110, 120, 'rgba(255,182,193,.25)');
+    circle(1000, H - 30, 200, 'rgba(255,255,255,.3)');
+    const rr = (x, y, w, h, r, c) => { g.fillStyle = c; g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); };
+    const txt = (t, x, y, font, color, align = 'left') => { g.font = font; g.fillStyle = color; g.textAlign = align; g.textBaseline = 'top'; g.fillText(t, x, y); g.textAlign = 'left'; };
+
+    txt('SODDU SHOP', W / 2, 56, F(24), pink, 'center');
+    txt('진행자 조건 · 이용 금액', W / 2, 92, F(50), ink, 'center');
+    txt('아래 조건을 모두 갖춘 분만 신청할 수 있어요', W / 2, 160, F(25, false), soft, 'center');
+
+    cols.forEach((c, idx) => {
+        const x = PAD + idx * (colW + GAPX), y = HEAD;
+        rr(x + 3, y + 5, colW, cardH, 30, 'rgba(230,200,215,.7)');
+        rr(x, y, colW, cardH, 30, '#fff');
+        const ix = x + CP;
+        let yy = y + CP + 8;
+        rr(ix, yy, 56, 8, 4, accent[c.md]);
+        yy += 22;
+        txt(`${MEDIA_LABEL[c.md]} 진행자`, ix, yy, F(34), ink);
+        const left = slotLeft(c.md), full = left <= 0;
+        const pill = full ? '마감' : `남은 자리 ${left}`;
+        g.font = F(22);
+        const pw = g.measureText(pill).width + 28;
+        rr(x + colW - CP - pw, yy + 2, pw, 38, 19, full ? 'rgb(255,205,210)' : 'rgb(200,240,215)');
+        txt(pill, x + colW - CP - pw + 14, yy + 9, F(22), full ? 'rgb(200,60,80)' : 'rgb(40,140,80)');
+        yy += 54 + 22;
+        txt('신청 조건', ix, yy, F(24), pink);
+        yy += 38;
+        c.conds.forEach((lines) => {
+            circle(ix + 7, yy + 16, 5, 'rgb(255,143,177)');
+            lines.forEach((ln, k) => txt(ln, ix + 22, yy + k * 34, F(24, false), ink));
+            yy += lines.length * 34 + 8;
+        });
+        yy += 20;
+        txt('이용 금액', ix, yy, F(24), pink);
+        yy += 38;
+        c.prices.forEach(([d, p]) => {
+            rr(ix, yy, inner, 44, 14, 'rgb(253,246,249)');
+            txt(`${d}일`, ix + 18, yy + 9, F(24, false), ink);
+            txt(won(p), ix + inner - 18, yy + 8, F(26), ink, 'right');
+            yy += 52;
+        });
+        yy += 18;
+        txt(`현재 진행자 ${slotText(c.md)}`, ix, yy, F(22, false), soft);
+    });
+
+    const ny0 = HEAD + cardH + 24;
+    rr(PAD, ny0, W - PAD * 2, noteH, 30, 'rgb(255,245,226)');
+    let ny = ny0 + CP;
+    noteLines.forEach((lines, k) => {
+        circle(PAD + CP + 8, ny + 17, 5, 'rgb(220,170,60)');
+        lines.forEach((ln, j) => txt(ln, PAD + CP + 26, ny + j * 36, F(24, k === 0), 'rgb(120,90,20)'));
+        ny += lines.length * 36 + 6;
+    });
+    return cv.toBuffer('image/png');
+}
+
+async function replyInfo(i, only) {
+    try {
+        const file = new AttachmentBuilder(renderInfoCard(only), { name: 'info.png' });
+        const c = new ContainerBuilder()
+            .setAccentColor(PINK)
+            .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL('attachment://info.png')));
+        return await i.reply({ components: [c], files: [file], flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral });
+    } catch (e) {
+        console.error('[셀러] 조건 이미지 실패, 글로 보내요:', e.message);
+        const embeds = only ? [infoEmbed(only)] : [infoEmbed('discord'), infoEmbed('openchat')];
+        return i.replied ? null : i.reply({ embeds, flags: MessageFlags.Ephemeral });
+    }
+}
+
 // ==================== 인증 방법 안내 이미지 ("동의" 입력하면 보내요) ====================
 function verifySections(needsStock) {
     const sec = [
@@ -1058,7 +1183,7 @@ function adminPanel() {
             `**디스코드 접수** · ${apply.intakeInfo().open ? '받는 중' : '안 받음 (웹에서만)'}\n` +
             (apply.intakeInfo().open ? '' : `-# 안내 문구: ${apply.intakeInfo().msg}\n`) +
             `**진행자 자리** · 디스코드 \`${slotText('discord')}\` · 오픈채팅 \`${slotText('openchat')}\`\n` +
-            `**이용 금액** · 디스코드 ${priceShort('discord')}\n　　　　　　 오픈채팅 ${priceShort('openchat')}`
+            `**이용 금액** · 디스코드 ${priceShort('discord')}\n　　　　　　 오픈채팅 ${priceShort('openchat')}\n-# 가격 안내: ${priceNote()}`
         ))
         .addSeparatorComponents(new SeparatorBuilder())
         .addTextDisplayComponents(text(
@@ -1072,7 +1197,8 @@ function adminPanel() {
             new ActionRowBuilder().addComponents(
                 btn('모집 기간 설정', ButtonStyle.Primary, 'period'),
                 btn('지금 모집 시작', ButtonStyle.Success, 'open'),
-                btn('모집 종료', ButtonStyle.Danger, 'close')
+                btn('모집 종료', ButtonStyle.Danger, 'close'),
+                btn('가격 안내 문구', ButtonStyle.Secondary, 'pricenote')
             ),
             new ActionRowBuilder().addComponents(
                 btn(apply.intakeInfo().open ? '디코 접수 끄기' : '디코 접수 켜기', apply.intakeInfo().open ? ButtonStyle.Danger : ButtonStyle.Success, 'intake'),
@@ -1133,6 +1259,11 @@ function cfgModal(kind) {
             ti('end', '마감 (날짜만 쓰면 그날 23:59)', r.mode === 'period' ? toKstText(r.end) : '', '예: 2026-12-20 23:59 / 12-20')
         );
     }
+    if (kind === 'pricenote') {
+        const t = new TextInputBuilder().setCustomId('msg').setLabel('조건 · 가격 이미지 아래에 나오는 안내').setStyle(TextInputStyle.Paragraph).setRequired(false).setMaxLength(200)
+            .setPlaceholder(`비우면 기본 문구: ${DEFAULT_PRICE_NOTE}`).setValue(priceNote());
+        return new ModalBuilder().setCustomId('slr_cfgm:pricenote').setTitle('가격 안내 문구').addComponents(new ActionRowBuilder().addComponents(t));
+    }
     if (kind === 'intakemsg') {
         const t = new TextInputBuilder().setCustomId('msg').setLabel('디스코드 접수를 끄면 보여줄 문구').setStyle(TextInputStyle.Paragraph).setRequired(false).setMaxLength(300)
             .setPlaceholder('비우면 기본 문구: 지금은 디스코드로 진행자 신청을 받고 있지 않아요. 웹에서 접수해 주세요.')
@@ -1156,7 +1287,7 @@ function cfgModal(kind) {
 
 async function onCfg(i, act) {
     if (!isAdmin(i.member)) return adminOnly(i);
-    if (act === 'period' || act === 'slots' || act === 'prices' || act === 'intakemsg') return i.showModal(cfgModal(act));
+    if (act === 'period' || act === 'slots' || act === 'prices' || act === 'intakemsg' || act === 'pricenote') return i.showModal(cfgModal(act));
     if (act === 'intake') {
         const it = apply.intakeInfo();
         apply.setIntake(!it.open, apply.intakeInfo().msg);
@@ -1175,7 +1306,11 @@ async function onCfgModal(i, kind) {
     if (!isAdmin(i.member)) return adminOnly(i);
     const v = (k) => i.fields.getTextInputValue(k);
     let msg;
-    if (kind === 'intakemsg') {
+    if (kind === 'pricenote') {
+        db.priceNote = v('msg').trim().slice(0, 200) || null;
+        save();
+        msg = `가격 안내 문구: ${priceNote()}`;
+    } else if (kind === 'intakemsg') {
         apply.setIntake(apply.intakeInfo().open, v('msg'));
         msg = `디스코드 접수 안내 문구: ${apply.intakeInfo().msg}`;
     } else if (kind === 'period') {
@@ -1591,7 +1726,7 @@ async function handle(i) {
         if (kind === 'slr_main') {
             if (a === 'apply') await startApply(i);
             else if (a === 'license') await i.showModal(licenseModal());
-            else if (a === 'info') await i.reply({ embeds: [infoEmbed('discord'), infoEmbed('openchat')], flags: MessageFlags.Ephemeral });
+            else if (a === 'info') await replyInfo(i);
         } else if (kind === 'slr_apply') {
             if (a === 'no') await i.update({ content: '신청이 취소되었습니다.', components: [] });
             else if (!apply.isOpen()) await i.reply(eph('❌ 현재 진행자 모집 기간이 아닙니다.'));
@@ -1608,7 +1743,7 @@ async function handle(i) {
             else if (!apply.intakeInfo().open) await i.reply(intakeClosedReply());
             else await i.showModal(applyModal(a));
         } else if (kind === 'slr_tinfo') {
-            await i.reply({ embeds: [infoEmbed(a)], flags: MessageFlags.Ephemeral });
+            await replyInfo(i, a);
         } else if (kind === 'slr_cfg') {
             await onCfg(i, a);
         } else if (kind === 'slr_adm') {
@@ -1674,4 +1809,4 @@ function init(c, opts = {}) {
     scanExports().catch((e) => console.error('[셀러] 가져오기 확인 오류:', e.message));
 }
 
-module.exports = { init, commands, handle, handleMessage, mainPanel, __test: { renderVerifyCard, mainPanel, slotPanel, renderSlotCard, guideEmbed, infoEmbed, db: () => db } };
+module.exports = { init, commands, handle, handleMessage, mainPanel, __test: { renderInfoCard, renderVerifyCard, mainPanel, slotPanel, renderSlotCard, guideEmbed, infoEmbed, db: () => db } };
