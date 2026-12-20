@@ -43,6 +43,7 @@ const guildTracker = require('./guildTracker');
 const ownerTools = require('./ownerTools');
 const applyPanel = require('./applyPanel'); // /진행자패널 (진행자 모집 패널)
 const seller = require('./seller'); // 진행자 신청 센터 (예전 셀러 봇)
+const transcript = require('./transcript'); // /기록채널 (티켓 대화 기록 이미지)
 const { renderProfileCard, renderStatsCard, renderRankCard, renderHistoryCard, renderSellerCard, ymd } = require('./infoCards');
 const { SERVER_ROLES, resolveGrade } = require('./roles');
 
@@ -525,7 +526,7 @@ client.once('ready', async () => {
     client.application.commands
         .set([
             logCommand, editLogCommand, dmCommand, recoverCommand, infoSetCommand, backupCommand, panelCommand, removeReactionCommand,
-            ...calcCommand.commands(), ...deposit.commands(), ...reviewReminder.commands(), ...applyPanel.commands(), ...seller.commands(),
+            ...calcCommand.commands(), ...deposit.commands(), ...reviewReminder.commands(), ...applyPanel.commands(), ...seller.commands(), ...transcript.commands(),
         ])
         .then(() => console.log('슬래시 명령어 등록 완료'))
         .catch((error) => console.error('슬래시 명령어 등록 실패 (봇은 계속 동작해요):', error.message));
@@ -540,6 +541,7 @@ client.once('ready', async () => {
     dmSend.init({ isAdmin: (member) => !!member && isAdmin(member) }); // /dm보내기
     applyPanel.init(client, { isAdmin: (member) => !!member && isAdmin(member) }); // /진행자패널
     seller.init(client, { isAdmin: (member) => !!member && isAdmin(member) }); // 진행자 신청 센터 · 라이센스 · 토비
+    transcript.init(client, { isAdmin: (member) => !!member && isAdmin(member) }); // /기록채널
 
     // 구매로그 수정 (/구매로그수정, 티켓 패널 [구매로그 수정] 버튼)
     purchaseEdit.init({
@@ -581,6 +583,9 @@ client.on('interactionCreate', async interaction => {
     if (await deposit.handle(interaction, { canUse: (i) => calcCommand.canUse(i, CALCULATOR_ROLE_ID, isAdmin) }).catch((e) => { console.error('[입금안내] 오류:', e); return true; })) return;
     // /봇서버 (목록 / 정보 / 기록 / 나가기 / 차단 / 알림채널)
     if (await guildTracker.handleInteraction(interaction).catch((e) => { console.error('[봇서버] 오류:', e); return true; })) return;
+
+    // /기록채널
+    if (await transcript.handle(interaction).catch((e) => { console.error('[기록] 오류:', e); return true; })) return;
 
     // 진행자 신청 센터 (메인 패널 · 신청 티켓 · 관리자 패널 · 라이센스)
     if (await seller.handle(interaction).catch((e) => { console.error('[셀러] 오류:', e); return true; })) return;
@@ -1345,6 +1350,9 @@ function statsCard(guild, fileName) {
 client.on('messageCreate', async message => {
 
     if (message.author.bot) return;
+
+    // $기록채널
+    if (await transcript.handleMessage(message).catch((e) => { console.error('[기록] 메시지 오류:', e); return false; })) return;
 
     // 진행자 신청 티켓 (동의 / 인증 자료 / 이중창) + '토비야'
     if (await seller.handleMessage(message).catch((e) => { console.error('[셀러] 메시지 오류:', e); return false; })) return;

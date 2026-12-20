@@ -29,6 +29,7 @@ const {
 } = require('discord.js');
 const store = require('./store');
 const apply = require('./apply');
+const transcript = require('./transcript'); // 티켓 대화 기록 이미지
 
 // ---------- ID ----------
 const CATEGORY_ID = process.env.SELLER_CATEGORY_ID || '1457078078294458390'; // 티켓 카테고리
@@ -529,6 +530,28 @@ async function onAdmin(i, act, cid) {
         await sendLog(i.guild, new EmbedBuilder().setTitle('[티켓 종결 기록]').setColor(0x95a5a6).addFields(field('신청자', who, true), field('종결 처리자', `${i.user}`, true)).setFooter({ text: `티켓 채널명: ${channel.name}` }));
         const stClose = db.tickets[cid];
         if (stClose && !stClose.licensed) await purgeLogMsgs(stClose.logMsgs, '승인 전 티켓 종료', i.guild);
+        // 대화 기록 이미지 (개인정보가 있어서 사진 첨부는 그림 대신 파일 이름만)
+        if (transcript.channelOf('seller')) {
+            const msgs = await transcript.collect(channel).catch(() => []);
+            transcript
+                .post(i.guild, 'seller', msgs, {
+                    title: `진행자 신청 · ${channel.name}`,
+                    file: channel.name,
+                    lines: [
+                        ['신청자', applicant ? `${applicant.username || applicant.user?.username || ''} (${applicant.id})` : '-'],
+                        ['매체', stClose ? MEDIA_LABEL[stClose.media] : '-'],
+                        ['결과', stClose && stClose.licensed ? '승인 (라이센스 발급)' : '미승인 종료'],
+                        ['닫은 사람', i.user.username],
+                    ],
+                }, { images: false })
+                .then((r) => {
+                    if (!r || !r.ids.length) return;
+                    db.trLogs = db.trLogs || [];
+                    db.trLogs.push({ ch: r.channelId, ids: r.ids, userId: stClose ? stClose.userId : null, licensed: !!(stClose && stClose.licensed), at: Date.now() });
+                    save();
+                })
+                .catch((e) => console.error('[셀러] 기록 이미지 실패:', e.message));
+        }
         setTimeout(async () => {
             delete db.tickets[cid];
             save();
@@ -629,6 +652,15 @@ async function checkExpired() {
         }
         if (db.slots[info.media]) changeUsed(info.media, -1);
         delete db.users[uid];
+        save();
+    }
+    // 진행자 신청 티켓 기록 이미지 지우기: 승인된 사람은 진행자 기간이 끝나면, 미승인은 30일 뒤
+    for (const e of [...(db.trLogs || [])]) {
+        const done = e.licensed ? !db.users[e.userId] && !(db.docLogs || {})[e.userId] && now - e.at > DAY : now - e.at > 30 * DAY;
+        if (!done) continue;
+        const ch = await client.channels.fetch(e.ch).catch(() => null);
+        if (ch) for (const id of e.ids) await ch.messages.delete(id).catch(() => {});
+        db.trLogs = db.trLogs.filter((x) => x !== e);
         save();
     }
     // 진행자 기간이 끝난 인증 자료 로그 지우기

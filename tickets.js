@@ -24,6 +24,7 @@ const {
     TextInputStyle,
 } = require('discord.js');
 const store = require('./store');
+const transcript = require('./transcript'); // 닫을 때 대화 기록 이미지
 
 const DEFAULT_COLOR = '#7cc4ff';
 const GREEN = 0x2ecc71;
@@ -644,8 +645,32 @@ const closedButtons = () =>
         new ButtonBuilder().setCustomId('tk_delete').setLabel('삭제').setEmoji('🗑️').setStyle(ButtonStyle.Danger)
     );
 
+// 대화 기록 이미지 올리기 (기다리지 않아요)
+async function postTranscript(guild, channel, ticket, settings, who, reason) {
+    if (!transcript.channelOf('purchase')) return;
+    try {
+        const msgs = await transcript.collect(channel);
+        const numStr = padNum(ticket.number, settings.padding);
+        transcript
+            .post(guild, 'purchase', msgs, {
+                title: `티켓 #${numStr} · ${ticket.optionLabel || ticket.panelName || '구매'}`,
+                file: `ticket-${numStr}`,
+                lines: [
+                    ['소유자', `${ticket.ownerName} (${ticket.ownerId})`],
+                    ['열린 시간', kst(ticket.ts)],
+                    [who[0], who[1]],
+                    ...(reason ? [['사유', String(reason).slice(0, 80)]] : []),
+                ],
+            })
+            .catch((e) => console.error('[티켓] 기록 이미지 실패:', e.message));
+    } catch (e) {
+        console.error('[티켓] 기록 모으기 실패:', e.message);
+    }
+}
+
 async function doClose({ guild, channel, ticket, panel, cfg, closer, reason }) {
     const settings = cfg.settings;
+    await postTranscript(guild, channel, ticket, settings, ['닫은 사람', closer.username || closer.id], reason);
     store.closeTicket(channel.id, closer.id);
     const numStr = padNum(ticket.number, settings.padding);
     const vars = {
@@ -729,6 +754,7 @@ async function doReopen({ guild, channel, ticket, panel, cfg, user }) {
 
 async function doDelete({ guild, channel, ticket, panel, cfg, user }) {
     const settings = cfg.settings;
+    if (!ticket.closed) await postTranscript(guild, channel, ticket, settings, ['삭제한 사람', user.username || user.id]);
     store.markTicketDeleted(channel.id, user.id);
     const secs = settings.deleteDelay;
     const embed = new EmbedBuilder()
