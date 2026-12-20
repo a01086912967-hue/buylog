@@ -685,6 +685,19 @@ html.theming, html.theming * { transition: background-color .45s ease, border-co
 .mtheme { display: none; } @media (max-width: 860px) { .side .sfoot { display: flex; gap: 6px; align-items: center; } .mtheme { display: block; } } .themebtn:active { transform: scale(.9) rotate(-20deg); }
 .themebtn svg { display: block; } .themebtn .sun { display: none; }
 html[data-theme="dark"] .themebtn .sun { display: block; } html[data-theme="dark"] .themebtn .moon { display: none; }
+
+/* 진행자 신청: 매체 선택 */
+.mpick{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+@media (max-width:720px){.mpick{grid-template-columns:1fr}}
+.mopt{all:unset;box-sizing:border-box;display:block;cursor:pointer;border:2px solid var(--line, rgba(127,127,127,.2));border-radius:18px;padding:16px;background:var(--card, #fff);transition:border-color .15s, box-shadow .15s}
+.mopt:hover{border-color:var(--blue)}
+.mopt.on{border-color:var(--blue);box-shadow:0 0 0 4px color-mix(in srgb, var(--blue) 18%, transparent)}
+.mopt.full{opacity:.5;cursor:not-allowed}
+.mopt ul{margin:0;padding-left:18px;line-height:1.7;font-size:14px}
+.mprice{display:flex;gap:6px;flex-wrap:wrap}.mprice span{font-size:13px;padding:5px 10px;border-radius:999px;background:color-mix(in srgb, var(--blue) 10%, transparent)}
+.qcheck{display:flex;gap:10px;align-items:flex-start;margin-top:14px;font-size:14px;line-height:1.6;cursor:pointer}
+.qcheck input{margin-top:3px;width:18px;height:18px;flex:none}
+[data-field="media"].bad .mpick{outline:2px solid #ff6b81;outline-offset:6px;border-radius:18px}
 </style>
 </head>
 <body>
@@ -1650,6 +1663,32 @@ document.addEventListener('error', (e) => { const b = e.target.closest && e.targ
 
 // ---------- 진행자 신청 ----------
 const CATS = { robux: '로벅스', ingame: '인게임 상품', etc: '기타' };
+const MEDIA = { discord: '디스코드', openchat: '카카오톡 오픈채팅' };
+// 모집 기간 안내 줄
+function recruitBanner(r) {
+  if (!r) return '';
+  const left = r.end ? Math.ceil((r.end - Date.now()) / 864e5) : null;
+  const dday = left != null ? `<span class="tag ${left <= 1 ? 'bad' : 'warn'}" style="margin-left:6px">${left <= 0 ? '오늘 마감' : 'D-' + left}</span>` : '';
+  const body = r.state === 'open'
+    ? (r.end ? `<b>${r.start ? fmtT(r.start) + ' ~ ' : ''}${fmtT(r.end)} 마감</b>${dday}` : '<b>상시 모집 중</b> · 마감일 없음')
+    : r.state === 'soon' ? `<b>${fmtT(r.start)}</b>부터 신청할 수 있어요` : '지금은 모집 기간이 아니에요';
+  return `<div class="card" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap"><span class="tag ${r.state === 'open' ? 'ok' : r.state === 'soon' ? 'warn' : 'bad'}">${r.state === 'open' ? '모집 중' : r.state === 'soon' ? '모집 예정' : '모집 마감'}</span><div><div class="muted" style="font-size:12px">모집 기간</div><div style="margin-top:2px">${body}</div></div></div>`;
+}
+// 매체 선택 + 지원 자격 카드
+function mediaPick(a, si) {
+  if (!si) return '';
+  return `<div class="mpick">${Object.entries(MEDIA).map(([k, t]) => {
+    const m = si.media[k], full = m.slots.left <= 0;
+    return `<button type="button" class="mopt ${a.media === k ? 'on' : ''} ${full ? 'full' : ''}" data-act="amedia" data-k="${k}" ${full ? 'disabled' : ''}>
+      <div class="row between"><b style="font-size:17px">${t} 진행자</b><span class="tag ${full ? 'bad' : 'ok'}">${full ? '마감' : `남은 자리 ${m.slots.left}`}</span></div>
+      <div class="muted" style="font-size:12px;margin:10px 0 4px">지원 자격</div>
+      <ul>${m.conditions.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>
+      <div class="muted" style="font-size:12px;margin:10px 0 4px">이용 금액</div>
+      <div class="mprice">${m.prices.map(([d, p]) => `<span>${d}일 <b>${Number(p).toLocaleString('ko-KR')}원</b></span>`).join('')}</div>
+      <div class="muted" style="font-size:12px;margin-top:8px">현재 진행자 ${m.slots.used}/${m.slots.total}</div></button>`;
+  }).join('')}</div>
+  <div class="hint" style="margin-top:8px">${esc(si.priceNote)} · 최대 ${si.maxDays}일까지만 신청할 수 있어요.</div>`;
+}
 const EXPS = [['new', '처음이에요'], ['lt6m', '6개월 미만'], ['6m1y', '6개월 ~ 1년'], ['gt1y', '1년 이상']];
 const EXPN = Object.fromEntries(EXPS);
 const AST = { pending: ['검토 중', 'warn'], approved: ['승인됨', 'ok'], rejected: ['거절됨', 'bad'] };
@@ -1664,7 +1703,7 @@ const mimeTxt = (m) => (m.startsWith('video') ? '영상' : m === 'application/pd
 const toLocalInput = (ms) => (ms ? new Date(ms + 9 * 3600e3).toISOString().slice(0, 16) : '');
 const fromLocalInput = (v) => (v ? Date.parse(v + ':00+09:00') : 0);
 const fmtSize = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(b / 1024)) + 'KB');
-const newAF = () => ({ realName: '', birth: '', categories: [], experience: '', hours: '', intro: '', files: { phone: null, bank: null, family: null, tax: null }, serials: { family: '', tax: '' }, agree: { privacy: false, terms: false, age: false, truth: false, mask: false }, up: {} });
+const newAF = () => ({ media: '', realName: '', birth: '', categories: [], experience: '', hours: '', intro: '', files: { phone: null, bank: null, family: null, tax: null }, serials: { family: '', tax: '' }, agree: { qualify: false, privacy: false, terms: false, age: false, truth: false, mask: false }, up: {} });
 function recruitLine(r) {
   if (!r) return '';
   if (r.state === 'open') return r.end ? `모집 중 · ${fmtT(r.end)} 마감` : '모집 중';
@@ -1693,6 +1732,7 @@ async function pgApply(main) {
     return;
   }
   if (!state.af) state.af = newAF();
+  if (state.af.agree.qualify === undefined) state.af.agree = { qualify: false, ...state.af.agree };
   drawApplyForm();
 }
 
@@ -1706,7 +1746,7 @@ function drawApplyStatus(a) {
   $('#apw').innerHTML = `<div class="cols"><div class="card"><div class="row between"><h2 style="margin:0">신청 현황</h2><span class="tag ${st[1]}">${st[0]}</span></div>
       <div class="timeline">${step('on', ic('check', 16), '신청 접수', fmtT(a.ts))}${step(a.status === 'pending' ? 'on now' : 'on', '2', '운영진 검토', a.status === 'pending' ? '제출한 자료를 확인하고 있어요. 보통 1~3일 걸려요.' : '검토를 마쳤어요.')}${res}</div>
       ${a.reviewNote ? `<div class="guide" style="margin-top:16px"><b>운영진 메모</b><br>${esc(a.reviewNote)}</div>` : ''}</div>
-    <div class="card"><h2>제출한 정보</h2><dl class="dl" style="margin-top:12px"><dt>본명</dt><dd>${esc(a.realName)}</dd><dt>생년월일</dt><dd>${esc(a.birth)}</dd><dt>희망 분야</dt><dd>${a.categories.map((c) => `<span class="tag">${CATS[c] || esc(c)}</span>`).join(' ')}</dd>
+    <div class="card"><h2>제출한 정보</h2><dl class="dl" style="margin-top:12px">${a.media ? `<dt>매체</dt><dd>${MEDIA[a.media] || esc(a.media)} 진행자</dd>` : ''}<dt>본명</dt><dd>${esc(a.realName)}</dd><dt>생년월일</dt><dd>${esc(a.birth)}</dd><dt>희망 분야</dt><dd>${a.categories.map((c) => `<span class="tag">${CATS[c] || esc(c)}</span>`).join(' ')}</dd>
       <dt>판매 경력</dt><dd>${EXPN[a.experience] || '-'}</dd><dt>활동 시간</dt><dd>${esc(a.hours)}</dd><dt>전화번호 인증</dt><dd>${fileTxt(a.files.phone)}</dd><dt>계좌 인증</dt><dd>${fileTxt(a.files.bank)}</dd><dt>가족관계증명서</dt><dd>${fileTxt(a.files.family)}</dd><dt>납세증명서</dt><dd>${fileTxt(a.files.tax)}</dd></dl>
       <div class="row" style="margin-top:20px">${a.status === 'rejected' ? '<button class="btn" data-act="reapply">다시 신청하기</button>' : ''}
       <button class="btn ghost danger" data-act="apply-withdraw">${a.status === 'approved' ? '진행자 그만두고 정보 삭제' : '신청 철회하고 정보 삭제'}</button></div>
@@ -1731,7 +1771,11 @@ function upZone(kind) {
 function drawApplyForm() {
   const a = state.af, r = state.ainfo, d = r.discord;
   const ag = (k, title, detail) => `<div class="it"><label><input type="checkbox" data-agree="${k}" ${a.agree[k] ? 'checked' : ''}><span><b style="color:var(--blue)">[필수]</b> ${title}</span></label>${detail ? `<button type="button" class="more" data-act="agree-more" data-k="${k}">자세히</button>` : ''}</div>${detail ? `<div class="detail" id="ad-${k}"><div><div class="in">${detail}</div></div></div>` : ''}`;
-  $('#apw').innerHTML = `<div class="steps" id="asteps"><div><i></i><span>1. 기본 정보</span></div><div><i></i><span>2. 본인 확인 자료</span></div><div><i></i><span>3. 약관 동의</span></div></div>
+  $('#apw').innerHTML = `${recruitBanner(r.recruit)}
+  <div class="card stg" data-field="media"><div class="fsec"><div class="n">✓</div><div><h2 style="margin:0">진행할 매체 · 지원 자격</h2><div class="muted">어디서 판매를 진행할지 고르고, 지원 자격을 확인해 주세요.</div></div></div>
+    ${mediaPick(a, r.seller)}
+    <label class="qcheck"><input type="checkbox" data-agree="qualify" ${a.agree.qualify ? 'checked' : ''}><span><b style="color:var(--blue)">[필수]</b> 고른 매체의 <b>지원 자격을 모두 갖췄어요</b>. 사실과 다르면 승인이 취소될 수 있어요.</span></label></div>
+  <div class="steps" id="asteps"><div><i></i><span>1. 기본 정보</span></div><div><i></i><span>2. 본인 확인 자료</span></div><div><i></i><span>3. 약관 동의</span></div></div>
   <div class="card stg" ${stg(0)}><div class="fsec" id="fs1"><div class="n">1</div><div><h2 style="margin:0">기본 정보</h2><div class="muted">본명과 생년월일은 본인 확인과 정산에만 써요.</div></div></div>
     <div class="cols"><div>
       <div class="field" data-field="realName"><label>본명 (실명)<span class="req">*</span></label><input type="text" data-af="realName" value="${esc(a.realName)}" maxlength="30" placeholder="예) 홍길동" autocomplete="name"><div class="hint">정산 계좌의 예금주 이름과 같아야 해요.</div></div>
@@ -1752,7 +1796,7 @@ function drawApplyForm() {
 
   <div class="card stg" ${stg(2)}><div class="fsec" id="fs3"><div class="n">3</div><div><h2 style="margin:0">수집 정보 확인 및 동의</h2><div class="muted">아래 내용을 확인하고 동의해 주세요.</div></div></div>
     <div class="ipbox">${ic('shield', 20)}<div style="flex:1">신청할 때 <b>접속 IP 주소</b>, 기기·브라우저 정보, 신청·동의 시각이 함께 기록돼요.</div><span class="mono">${esc(r.ip)}</span></div>
-    <div class="agree"><label class="all"><input type="checkbox" id="agall" ${Object.values(a.agree).every(Boolean) ? 'checked' : ''}>전체 동의하기</label>
+    <div class="agree"><label class="all"><input type="checkbox" id="agall" ${Object.entries(a.agree).every(([k, v]) => k === 'qualify' || v) ? 'checked' : ''}>전체 동의하기</label>
       ${ag('privacy', '개인정보 수집·이용에 동의해요', `<table class="ctable"><tr><th>수집 항목</th><th>목적</th><th>보유 기간</th></tr>
         <tr><td>본명, 생년월일, 디스코드 계정 정보(ID·닉네임)</td><td>진행자 본인 확인</td><td rowspan="3">철회 시 즉시 파기<br>거절 시 30일 뒤 파기<br>승인 시 진행자 기간이 끝나면 자동 파기</td></tr>
         <tr><td>전화번호 확인 자료(녹화본·사진), 정산 계좌 확인 자료(녹화본·사진)</td><td>사기·먹튀 방지, 분쟁 대응, 판매 대금 정산</td></tr>
@@ -1770,7 +1814,7 @@ function drawApplyForm() {
 
 function applyProgress() {
   const a = state.af; if (!a || !$('#asteps')) return;
-  const s1 = [a.realName.trim().length >= 2, !!a.birth, a.categories.length > 0, !!a.experience, !!a.hours.trim()];
+  const s1 = [!!a.media, !!a.agree.qualify, a.realName.trim().length >= 2, !!a.birth, a.categories.length > 0, !!a.experience, !!a.hours.trim()];
   const s2 = [!!a.files.phone, !!a.files.bank, !!a.files.family, !!a.files.tax, a.serials.family.trim().length >= 4, a.serials.tax.trim().length >= 4];
   const s3 = Object.values(a.agree);
   const parts = [s1, s2, s3], done = parts.flat().filter(Boolean).length, total = parts.flat().length;
@@ -1818,7 +1862,7 @@ async function submitApply() {
   btn.disabled = true; btn.innerHTML = '<span class="spin"></span>보내는 중';
   try {
     const r = await api('/api/apply', { method: 'POST', body: JSON.stringify({ realName: a.realName, birth: a.birth, categories: a.categories, experience: a.experience, hours: a.hours, intro: a.intro,
-      files: Object.fromEntries(Object.keys(UPK).map((k) => [k, a.files[k] && a.files[k].token])), serials: a.serials, agree: a.agree }) });
+      media: a.media, files: Object.fromEntries(Object.keys(UPK).map((k) => [k, a.files[k] && a.files[k].token])), serials: a.serials, agree: a.agree }) });
     for (const f of Object.values(a.files)) if (f && f.url) URL.revokeObjectURL(f.url);
     state.af = null; state.reapply = false;
     toast('신청을 완료했어요! 결과는 디스코드 DM으로 알려드려요.');
@@ -1827,7 +1871,7 @@ async function submitApply() {
   } catch (err) {
     btn.disabled = false; btn.textContent = '신청하기';
     toast(err.message, true);
-    const m = { '본명': 'realName', '생년월일': 'birth', '만 14세': 'birth', '분야': 'categories', '경력': 'experience', '활동 가능': 'hours', '가족관계': 'family', '납세': 'tax', '주민등록번호': 'agree', '전화번호': 'phone', '계좌': 'bank', '동의': 'agree' };
+    const m = { '매체': 'media', '지원 자격': 'media', '자리가': 'media', '본명': 'realName', '생년월일': 'birth', '만 14세': 'birth', '분야': 'categories', '경력': 'experience', '활동 가능': 'hours', '가족관계': 'family', '납세': 'tax', '주민등록번호': 'agree', '전화번호': 'phone', '계좌': 'bank', '동의': 'agree' };
     const key = Object.entries(m).find(([w]) => err.message.includes(w));
     const el = key && (key[1] === 'agree' ? $('.agree') : document.querySelector(`.field[data-field="${key[1]}"]`));
     if (el) { el.classList.remove('bad'); void el.offsetWidth; el.classList.add('bad'); el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' }); }
@@ -1843,8 +1887,8 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   const t = e.target; if (!state.af || !t.dataset) return;
   if (t.dataset.af) { state.af[t.dataset.af] = t.value; applyProgress(); }
-  if (t.dataset.agree) { state.af.agree[t.dataset.agree] = t.checked; applyProgress(); }
-  if (t.id === 'agall') { for (const k of Object.keys(state.af.agree)) state.af.agree[k] = t.checked; document.querySelectorAll('[data-agree]').forEach((x) => (x.checked = t.checked)); applyProgress(); }
+  if (t.dataset.agree) { state.af.agree[t.dataset.agree] = t.checked; const f = t.closest('[data-field]'); if (f) f.classList.remove('bad'); applyProgress(); }
+  if (t.id === 'agall') { for (const k of Object.keys(state.af.agree)) if (k !== 'qualify') state.af.agree[k] = t.checked; document.querySelectorAll('[data-agree]').forEach((x) => { if (x.dataset.agree !== 'qualify') x.checked = t.checked; }); applyProgress(); }
   if (t.dataset.upkind && t.files && t.files[0]) uploadFile(t.dataset.upkind, t.files[0]);
 });
 ['dragenter', 'dragover'].forEach((ev) => document.addEventListener(ev, (e) => { const z = e.target.closest && e.target.closest('.up[data-kind]'); if (z && state.af) { e.preventDefault(); z.classList.add('drag'); } }));
@@ -1884,7 +1928,7 @@ function drawApps() {
   const c = { ...r.counts, all: r.applications.length };
   $('#afc').innerHTML = [['pending', '검토 대기'], ['approved', '승인'], ['rejected', '거절'], ['all', '전체']].map(([k, t]) => `<button class="${f === k ? 'on' : ''}" data-act="afilter" data-k="${k}">${t}<b>${fmtN(c[k] || 0)}</b></button>`).join('');
   const list = r.applications.filter((a) => f === 'all' || a.status === f);
-  $('#aal').innerHTML = list.length ? `<div class="tw"><table><tr><th>신청자</th><th>본명</th><th>희망 분야</th><th>신청 시간</th><th>상태</th></tr>
+  $('#aal').innerHTML = list.length ? `<div class="tw"><table><tr><th>신청자</th><th>본명</th><th>매체 · 분야</th><th>신청 시간</th><th>상태</th></tr>
     ${list.map((a, i) => `<tr class="click stg" ${stg(i)} data-act="app-open" data-id="${esc(a.id)}"><td><div class="person"><img src="${esc(a.avatar || AVATAR)}" alt="">${esc(a.discordName || '-')}</div></td><td><b>${esc(a.realName)}</b></td>
       <td>${a.categories.map((k) => `<span class="tag">${CATS[k] || esc(k)}</span>`).join(' ')}</td><td style="white-space:nowrap">${fmtT(a.ts)}</td><td><span class="tag ${AST[a.status][1]}">${AST[a.status][0]}</span>${a.status === 'approved' && a.sellerUntil ? `<div class="muted" style="margin-top:4px;font-size:12px">${fmtD(a.sellerUntil)}까지</div>` : ''}${!a.docs && a.status === 'pending' ? '<div class="muted" style="margin-top:4px;font-size:12px">서류 없음</div>' : ''}</td></tr>`).join('')}</table></div>`
     : `<div class="empty">${f === 'pending' ? '검토할 신청이 없어요.' : '신청이 없어요.'}</div>`;
@@ -1901,7 +1945,7 @@ async function showApp(id) {
     const cs = a.consents || {};
     $('#ovb').innerHTML = `<div class="row between"><div class="person" style="gap:14px"><img src="${esc(a.avatar || AVATAR)}" style="width:54px;height:54px" alt=""><div><h2 style="margin:0">${esc(a.realName)}</h2><div class="muted">${esc(a.discordName)} · <span class="mono">${esc(a.discordId)}</span></div></div></div><span class="tag ${AST[a.status][1]}">${AST[a.status][0]}</span></div>
       <div class="cols" style="margin-top:6px"><div class="card" style="background:var(--soft3)"><dl class="dl">
-        <dt>생년월일</dt><dd>${esc(a.birth)} (만 ${a.age}세)</dd><dt>사이트 아이디</dt><dd>${esc(a.username || '(디스코드 로그인)')}</dd><dt>희망 분야</dt><dd>${a.categories.map((k) => CATS[k] || k).join(', ')}</dd>
+        <dt>생년월일</dt><dd>${esc(a.birth)} (만 ${a.age}세)</dd><dt>사이트 아이디</dt><dd>${esc(a.username || '(디스코드 로그인)')}</dd>${a.media ? `<dt>매체</dt><dd>${MEDIA[a.media] || esc(a.media)} 진행자</dd>` : ''}<dt>희망 분야</dt><dd>${a.categories.map((k) => CATS[k] || k).join(', ')}</dd>
         <dt>판매 경력</dt><dd>${EXPN[a.experience] || '-'}</dd><dt>활동 시간</dt><dd>${esc(a.hours)}</dd><dt>자기소개</dt><dd style="white-space:pre-wrap">${esc(a.intro) || '<span class="muted">-</span>'}</dd></dl></div>
         <div class="card" style="background:var(--soft3)"><dl class="dl"><dt>신청 시간</dt><dd>${fmtT(a.ts)}</dd><dt>신청 IP</dt><dd class="mono">${esc(a.ip)}</dd><dt>기기</dt><dd class="ua" style="max-width:none">${esc(a.ua)}</dd>
         <dt>동의</dt><dd>개인정보·약관·연령·허위 확인<br><span class="muted">${fmtT(cs.privacy)} · 버전 ${esc(cs.version || '-')}</span></dd>
@@ -2670,6 +2714,7 @@ document.addEventListener('click', async (e) => {
   }
   if (act === 'user') { showUser(el.dataset.id); return; }
   if (act === 'chat') { e.stopPropagation(); showChat(el.dataset.id); return; }
+  if (act === 'amedia') { state.af.media = el.dataset.k; document.querySelectorAll('.mopt').forEach((x) => x.classList.toggle('on', x === el)); const f = el.closest('[data-field]'); if (f) f.classList.remove('bad'); applyProgress(); return; }
   if (act === 'acat') { const arr = state.af.categories, i = arr.indexOf(el.dataset.k); if (i >= 0) arr.splice(i, 1); else arr.push(el.dataset.k); el.classList.toggle('on', i < 0); const f = el.closest('.field'); if (f) f.classList.remove('bad'); applyProgress(); return; }
   if (act === 'agree-more') { const d = $('#ad-' + el.dataset.k); if (d) { d.classList.toggle('open'); el.textContent = d.classList.contains('open') ? '접기' : '자세히'; } return; }
   if (act === 'up-del') { const f = state.af.files[el.dataset.kind]; if (f && f.url) URL.revokeObjectURL(f.url); state.af.files[el.dataset.kind] = null; const z = document.querySelector(`.field[data-field="${el.dataset.kind}"]`); if (z) z.outerHTML = upZone(el.dataset.kind); applyProgress(); return; }

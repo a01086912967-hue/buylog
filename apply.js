@@ -25,6 +25,15 @@ const TMP = path.join(DIR, 'tmp');
 const INDEX = path.join(DIR, 'apps.json');
 const MAX_FILE = 80 * 1024 * 1024; // 파일 하나 최대 80MB
 const REJECT_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+const MEDIA = { discord: '디스코드', openchat: '카카오톡 오픈채팅' };
+// 매체별 지원 자격 · 가격 · 남은 자리 (디스코드 진행자 패널과 같은 값)
+function sellerInfo() {
+    try {
+        return require('./seller').publicInfo();
+    } catch (e) {
+        return null;
+    }
+}
 const KINDS = { phone: '전화번호 인증', bank: '계좌 인증', family: '가족관계증명서', tax: '납세증명서' };
 const DOC_KINDS = ['family', 'tax']; // 서류: 진행자 기간 동안만 보관
 const RECRUIT = path.join(DIR, 'recruit.json');
@@ -236,6 +245,7 @@ function selfView(a) {
         status: a.status,
         realName: a.realName,
         birth: a.birth,
+        media: a.media || null,
         categories: a.categories,
         experience: a.experience,
         hours: a.hours,
@@ -256,6 +266,7 @@ function adminView(a, full) {
         discordName: a.discordName,
         avatar: a.avatar || null,
         username: a.username,
+        media: a.media || null,
         categories: a.categories,
         reviewedTs: a.reviewedTs || null,
         sellerUntil: a.sellerUntil || null,
@@ -371,6 +382,7 @@ async function handleUser(req, res, p, account, ctx) {
             discord: account.discordId ? { id: account.discordId, name: account.discordName || account.name, avatar: account.avatar || null } : null,
             maxFileMb: Math.round(MAX_FILE / 1024 / 1024),
             recruit: recruitInfo(),
+            seller: sellerInfo(),
         });
     }
 
@@ -399,6 +411,7 @@ async function handleUser(req, res, p, account, ctx) {
         } catch (e) {
             return send(res, 400, { error: '요청 형식이 올바르지 않아요.' });
         }
+        const media = MEDIA[b.media] ? b.media : '';
         const realName = clean(b.realName, 30);
         const birth = clean(b.birth, 10);
         const categories = Array.isArray(b.categories) ? [...new Set(b.categories.filter((c) => CATS[c]))] : [];
@@ -407,6 +420,10 @@ async function handleUser(req, res, p, account, ctx) {
         const intro = cleanMulti(b.intro, 1000);
         const ag = b.agree || {};
 
+        if (!media) return send(res, 400, { error: '진행할 매체(디스코드 / 카카오톡 오픈채팅)를 골라 주세요.', field: 'media' });
+        const si = sellerInfo();
+        if (si && si.media[media] && si.media[media].slots.left <= 0) return send(res, 400, { error: `${MEDIA[media]} 진행자 자리가 모두 찼어요.`, field: 'media' });
+        if (ag.qualify !== true) return send(res, 400, { error: '지원 자격을 모두 갖췄는지 확인하고 체크해 주세요.', field: 'media' });
         if (!/^[가-힣a-zA-Z][가-힣a-zA-Z ]{1,29}$/.test(realName)) return send(res, 400, { error: '본명은 한글 또는 영문으로 2자 이상 입력해 주세요.', field: 'realName' });
         if (!/^\d{4}-\d{2}-\d{2}$/.test(birth) || isNaN(Date.parse(birth))) return send(res, 400, { error: '생년월일을 입력해 주세요.', field: 'birth' });
         const age = ageOf(birth);
@@ -446,13 +463,14 @@ async function handleUser(req, res, p, account, ctx) {
             avatar: account.avatar || null,
             realName,
             birth,
+            media,
             categories,
             experience,
             hours,
             intro,
             ip: getIp(req),
             ua: String(req.headers['user-agent'] || '').slice(0, 200),
-            consents: { privacy: now, terms: now, age: now, truth: now, mask: now, version: '2026-12-15' },
+            consents: { privacy: now, terms: now, age: now, truth: now, mask: now, qualify: now, version: '2026-12-21' },
             files: {},
         };
         for (const [k, u] of Object.entries(files)) {
@@ -471,7 +489,7 @@ async function handleUser(req, res, p, account, ctx) {
                 .fetch(chId)
                 .then((ch) =>
                     ch.send({
-                        content: `**새 진행자 신청이 들어왔어요**\n신청자: <@${app.discordId}>\n희망 분야: ${categories.map((c) => CATS[c]).join(', ')}\n대시보드 > 관리자 전용 > 진행자 신청 관리에서 확인해 주세요.`,
+                        content: `**새 진행자 신청이 들어왔어요**\n신청자: <@${app.discordId}>\n매체: ${MEDIA[media]}\n희망 분야: ${categories.map((c) => CATS[c]).join(', ')}\n대시보드 > 관리자 전용 > 진행자 신청 관리에서 확인해 주세요.`,
                         allowedMentions: { parse: [] },
                     })
                 )
@@ -707,6 +725,7 @@ module.exports = {
     CATS,
     EXP,
     KINDS,
+    MEDIA,
     recruitInfo,
     isOpen,
     setRecruit,

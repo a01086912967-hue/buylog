@@ -1809,4 +1809,10 @@ function init(c, opts = {}) {
     scanExports().catch((e) => console.error('[셀러] 가져오기 확인 오류:', e.message));
 }
 
-module.exports = { init, commands, handle, handleMessage, mainPanel, __test: { renderInfoCard, renderVerifyCard, mainPanel, slotPanel, renderSlotCard, guideEmbed, infoEmbed, db: () => db } };
+// 사이트 신청 페이지에 보여줄 매체별 지원 자격 · 가격 · 자리
+function publicInfo() {
+    const one = (m) => ({ conditions: CONDITIONS[m], prices: pricesOf(m), slots: { used: db.slots[m].used, total: db.slots[m].total, left: slotLeft(m) } });
+    return { media: { discord: one('discord'), openchat: one('openchat') }, priceNote: priceNote(), maxDays: 14 };
+}
+
+module.exports = { init, publicInfo, commands, handle, handleMessage, mainPanel, __test: { renderInfoCard, renderVerifyCard, mainPanel, slotPanel, renderSlotCard, guideEmbed, infoEmbed, db: () => db } };
