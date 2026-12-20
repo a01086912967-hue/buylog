@@ -8,7 +8,11 @@
 
 const fs = require('fs');
 const path = require('path');
-const { SlashCommandBuilder, PermissionFlagsBits, ChannelType, AttachmentBuilder, EmbedBuilder, MessageFlags } = require('discord.js');
+const {
+    SlashCommandBuilder, PermissionFlagsBits, ChannelType, AttachmentBuilder, MessageFlags,
+    ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, FileBuilder,
+    ActionRowBuilder, ButtonBuilder, ButtonStyle,
+} = require('discord.js');
 const store = require('./store');
 
 const FILE = path.join(store.DATA_DIR, 'transcript.json');
@@ -326,8 +330,47 @@ function html(messages, header) {
     return `<!doctype html><meta charset="utf-8"><title>${e(header.title)}</title><style>body{font-family:sans-serif;background:#313338;color:#dbdee1;max-width:900px;margin:auto;padding:20px}.m{padding:8px 0;border-bottom:1px solid #3f4147}span{color:#949ba4;font-size:12px}i{background:#5865f2;color:#fff;font-style:normal;font-size:11px;padding:1px 5px;border-radius:4px}blockquote{border-left:4px solid #ffb6c1;background:#2b2d31;margin:6px 0;padding:8px 12px}a{color:#00a8fc}</style><h1>${e(header.title)}</h1>${(header.lines || []).map(([k, v]) => `<div>${e(k)}: ${e(v)}</div>`).join('')}<hr>${rows}`;
 }
 
+// ---------- V2 기록 패널 (이전 / 다음 페이지) ----------
+const PAGES_FILE = path.join(store.DATA_DIR, 'transcript-pages.json');
+let pagesMeta = {};
+try {
+    if (fs.existsSync(PAGES_FILE)) pagesMeta = JSON.parse(fs.readFileSync(PAGES_FILE, 'utf8'));
+} catch (_) {}
+function savePages() {
+    const keys = Object.keys(pagesMeta);
+    if (keys.length > 800) for (const k of keys.slice(0, keys.length - 800)) delete pagesMeta[k];
+    try {
+        fs.writeFileSync(`${PAGES_FILE}.tmp`, JSON.stringify(pagesMeta));
+        fs.renameSync(`${PAGES_FILE}.tmp`, PAGES_FILE);
+    } catch (_) {}
+}
+const MAX_PAGES = 9; // 이미지 9장 + HTML 1개 (디스코드 첨부 최대 10개)
+
+function recordPanel(meta, page) {
+    const total = meta.total;
+    const text = (t) => new TextDisplayBuilder().setContent(t);
+    const head = (meta.lines || []).map(([k, v]) => `**${k}** · ${String(v).slice(0, 80)}`).join('\n');
+    const c = new ContainerBuilder()
+        .setAccentColor(0xffb6c1)
+        .addTextDisplayComponents(text(`## ${clean(meta.title).slice(0, 80)}\n${head}`))
+        .addSeparatorComponents(new SeparatorBuilder())
+        .addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${meta.name}-${page}.png`)))
+        .addTextDisplayComponents(text(`-# ${page} / ${total} 페이지 · 메시지 ${meta.count}개${meta.cut ? ` · 너무 길어서 앞 ${total}페이지만 담았어요 (전체는 HTML 파일)` : ''}`));
+    if (total > 1) {
+        c.addActionRowComponents(
+            new ActionRowBuilder().addComponents(
+                new ButtonBuilder().setCustomId(`tr_pg:${page - 1}`).setLabel('이전 페이지').setStyle(ButtonStyle.Secondary).setDisabled(page <= 1),
+                new ButtonBuilder().setCustomId('tr_pg:count').setLabel(`${page} / ${total}`).setStyle(ButtonStyle.Secondary).setDisabled(true),
+                new ButtonBuilder().setCustomId(`tr_pg:${page + 1}`).setLabel('다음 페이지 확인하기').setStyle(ButtonStyle.Primary).setDisabled(page >= total)
+            )
+        );
+    }
+    c.addSeparatorComponents(new SeparatorBuilder()).addFileComponents(new FileBuilder().setURL(`attachment://${meta.name}.html`));
+    return c;
+}
+
 /**
- * 티켓 기록을 정해 둔 채널에 올려요. 채널이 안 정해져 있으면 아무것도 안 해요.
+ * 티켓 기록을 정해 둔 채널에 올려요 (V2 패널 · 페이지 넘기기). 채널이 안 정해져 있으면 아무것도 안 해요.
  * 메시지는 미리 모아서 넘겨 주세요 (채널이 곧 지워질 수 있어서).
  * @returns { channelId, ids }
  */
@@ -336,25 +379,87 @@ async function post(guild, kind, messages, header, opts = {}) {
     if (!chId || !messages || !messages.length) return { channelId: null, ids: [] };
     const ch = guild.channels.cache.get(chId) || (await guild.channels.fetch(chId).catch(() => null));
     if (!ch || !ch.isTextBased()) return { channelId: null, ids: [] };
-    const ids = [];
     try {
-        const pngs = await render(messages, header, { images: opts.images !== false });
-        const name = String(header.file || 'ticket').replace(/[^\w가-힣-]/g, '');
-        // 한 메시지에 이미지 최대 10장
-        for (let i = 0; i < pngs.length; i += 9) {
-            const files = pngs.slice(i, i + 9).map((b, k) => new AttachmentBuilder(b, { name: `${name}-${i + k + 1}.png` }));
-            if (i === 0) files.push(new AttachmentBuilder(Buffer.from(html(messages, header), 'utf8'), { name: `${name}.html` }));
-            const msg = await ch.send({
-                content: i === 0 ? `**${clean(header.title)}** 대화 기록 (이미지 ${pngs.length}장 · 검색은 HTML 파일로)` : undefined,
-                files,
-                allowedMentions: { parse: [] },
-            });
-            ids.push(msg.id);
-        }
+        let pngs = await render(messages, header, { images: opts.images !== false });
+        const cut = pngs.length > MAX_PAGES;
+        if (cut) pngs = pngs.slice(0, MAX_PAGES);
+        const name = (String(header.file || 'ticket').replace(/[^\w-]/g, '') || 'ticket').slice(0, 40);
+        const meta = { title: header.title || '티켓 기록', lines: header.lines || [], total: pngs.length, count: messages.length, name, cut };
+        const files = pngs.map((b, k) => new AttachmentBuilder(b, { name: `${name}-${k + 1}.png` }));
+        files.push(new AttachmentBuilder(Buffer.from(html(messages, header), 'utf8'), { name: `${name}.html` }));
+        const msg = await ch.send({ components: [recordPanel(meta, 1)], files, flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
+        pagesMeta[msg.id] = meta;
+        savePages();
+        return { channelId: chId, ids: [msg.id] };
     } catch (e) {
-        console.error('[기록] 기록 이미지 실패:', e);
+        console.error('[기록] 기록 패널 실패:', e);
+        return { channelId: null, ids: [] };
     }
-    return { channelId: chId, ids };
+}
+
+async function onPage(i) {
+    const meta = pagesMeta[i.message.id];
+    const page = parseInt(i.customId.split(':')[1], 10);
+    if (!meta || isNaN(page)) return i.reply({ content: '이 기록의 페이지 정보를 찾을 수 없어요. HTML 파일로 확인해 주세요.', flags: MessageFlags.Ephemeral });
+    return i.update({ components: [recordPanel(meta, Math.max(1, Math.min(meta.total, page)))] });
+}
+
+// ---------- 티켓툴 봇 티켓 (closed-번호 채널이 지워지면 기록) ----------
+// 티켓툴은 닫을 때 이름을 closed-번호 로 바꾸고, 지울 때 채널을 통째로 없애요.
+// 지워진 뒤엔 대화를 못 읽어서, 닫혀 있는 동안 대화를 미리 저장해 둬요.
+const CLOSED_RE = /^closed-\d+/i;
+const CACHE_DIR = path.join(store.DATA_DIR, 'tt-transcripts');
+try {
+    fs.mkdirSync(CACHE_DIR, { recursive: true });
+} catch (_) {}
+const cachePath = (id) => path.join(CACHE_DIR, `${id}.json`);
+const cacheT = new Map();
+// 구매로그 봇이 직접 만든 티켓은 닫을 때 따로 기록하니까 빼요
+const isOwnTicket = (id) => typeof store.findTicket === 'function' && !!store.findTicket(id);
+function scheduleCache(channel, delay = 1500) {
+    if (!channel || !CLOSED_RE.test(channel.name || '') || isOwnTicket(channel.id)) return;
+    clearTimeout(cacheT.get(channel.id));
+    cacheT.set(channel.id, setTimeout(() => cacheChannel(channel).catch((e) => console.error('[기록] 저장 실패:', e.message)), delay));
+}
+async function cacheChannel(channel) {
+    cacheT.delete(channel.id);
+    const msgs = await collect(channel);
+    if (!msgs.length || !channel.guild.channels.cache.has(channel.id)) return;
+    fs.writeFileSync(cachePath(channel.id), JSON.stringify({ name: channel.name, guildId: channel.guild.id, created: channel.createdTimestamp, msgs }));
+}
+async function onChannelDelete(channel) {
+    const file = cachePath(channel.id);
+    if (!fs.existsSync(file)) return;
+    let data;
+    try {
+        data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (_) {
+        return;
+    }
+    fs.rmSync(file, { force: true });
+    const guild = client.guilds.cache.get(data.guildId);
+    if (!guild || !channelOf('purchase')) return;
+    const people = [...new Set(data.msgs.filter((m) => !m.bot).map((m) => m.name))].slice(0, 6).join(', ');
+    const num = (data.name.match(/\d+/) || [''])[0];
+    await post(guild, 'purchase', data.msgs, {
+        title: `티켓 기록 · ${data.name}`,
+        file: `closed-${num}`,
+        lines: [
+            ['채널', data.name],
+            ['열린 시간', kst(data.created || data.msgs[0].ts)],
+            ['삭제된 시간', kst(Date.now())],
+            ['참여자', people || '-'],
+        ],
+    });
+}
+async function scanClosed() {
+    for (const g of client.guilds.cache.values()) {
+        for (const ch of g.channels.cache.values()) {
+            if (ch.isTextBased && ch.isTextBased() && CLOSED_RE.test(ch.name || '') && !fs.existsSync(cachePath(ch.id))) {
+                await cacheChannel(ch).catch(() => {});
+            }
+        }
+    }
 }
 
 // ---------- 명령어 ----------
@@ -376,6 +481,10 @@ function setKind(kind, chId) {
 const statusText = () => Object.entries(KIND_LABEL).map(([k, t]) => `• ${t}: ${cfg[k] ? `<#${cfg[k]}>` : '꺼짐'}`).join('\n');
 
 async function handle(i) {
+    if (i.isButton() && i.customId.startsWith('tr_pg:')) {
+        await onPage(i);
+        return true;
+    }
     if (!i.isChatInputCommand() || i.commandName !== '기록채널') return false;
     if (!isAdmin(i.member)) {
         await i.reply({ content: '관리자만 쓸 수 있어요.', flags: MessageFlags.Ephemeral });
@@ -423,6 +532,18 @@ async function handleMessage(message) {
 function init(c, opts = {}) {
     client = c;
     if (opts.isAdmin) isAdmin = opts.isAdmin;
+    // 티켓툴 티켓: 닫히면(이름이 closed-번호) 대화 저장 → 지워지면 기록 올리기
+    c.on('channelUpdate', (oldCh, ch) => {
+        if (CLOSED_RE.test(ch.name || '') && !CLOSED_RE.test(oldCh.name || '')) scheduleCache(ch, 3000);
+    });
+    c.on('messageCreate', (m) => {
+        if (m.channel && CLOSED_RE.test(m.channel.name || '')) scheduleCache(m.channel);
+    });
+    c.on('channelDelete', (ch) => {
+        clearTimeout(cacheT.get(ch.id));
+        onChannelDelete(ch).catch((e) => console.error('[기록] 삭제 기록 실패:', e.message));
+    });
+    setTimeout(() => scanClosed().catch((e) => console.error('[기록] 닫힌 티켓 저장 실패:', e.message)), 15000);
 }
 
 module.exports = { init, commands, handle, handleMessage, collect, render, post, channelOf, __test: { html } };
