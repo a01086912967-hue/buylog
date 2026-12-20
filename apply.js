@@ -521,6 +521,24 @@ async function handleAdmin(req, res, sub, account, ctx) {
         return send(res, 200, { applications: list, counts, cats: CATS, exp: EXP });
     }
 
+    if (sub === 'applications/slots') {
+        if (req.method !== 'PUT') return send(res, 405, { error: 'method' });
+        let b;
+        try {
+            b = await readJson(req, 4 * 1024);
+        } catch (e) {
+            return send(res, 400, { error: '요청 형식이 올바르지 않아요.' });
+        }
+        let info;
+        try {
+            info = require('./seller').setSlots(b || {});
+        } catch (e) {
+            return send(res, 400, { error: e.message });
+        }
+        emitChange();
+        logEvent(req, 'action', account, { detail: `진행자 자리 설정: 디스코드 ${info.media.discord.slots.used}/${info.media.discord.slots.total}, 오픈채팅 ${info.media.openchat.slots.used}/${info.media.openchat.slots.total}` });
+        return send(res, 200, { recruit: recruitInfo(), seller: info });
+    }
     if (sub === 'applications/intake') {
         if (req.method !== 'PUT') return send(res, 405, { error: 'method' });
         let b;
@@ -534,7 +552,7 @@ async function handleAdmin(req, res, sub, account, ctx) {
         return send(res, 200, { recruit: recruitInfo() });
     }
     if (sub === 'applications/recruit') {
-        if (req.method === 'GET') return send(res, 200, { recruit: recruitInfo() });
+        if (req.method === 'GET') return send(res, 200, { recruit: recruitInfo(), seller: sellerInfo() });
         if (req.method !== 'PUT') return send(res, 405, { error: 'method' });
         let b;
         try {

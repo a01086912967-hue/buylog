@@ -1815,4 +1815,19 @@ function publicInfo() {
     return { media: { discord: one('discord'), openchat: one('openchat') }, priceNote: priceNote(), maxDays: 14 };
 }
 
-module.exports = { init, publicInfo, commands, handle, handleMessage, mainPanel, __test: { renderInfoCard, renderVerifyCard, mainPanel, slotPanel, renderSlotCard, guideEmbed, infoEmbed, db: () => db } };
+// 사이트 관리 화면에서 자리 설정
+function setSlots(next) {
+    for (const m of ['discord', 'openchat']) {
+        const v = next[m];
+        if (!v) continue;
+        const total = Math.max(0, Math.min(1000, parseInt(v.total, 10)));
+        const used = Math.max(0, Math.min(total, parseInt(v.used, 10)));
+        if (isNaN(total) || isNaN(used)) throw new Error('숫자만 넣어 주세요.');
+        db.slots[m] = { total, used };
+    }
+    save();
+    scheduleRefresh();
+    return publicInfo();
+}
+
+module.exports = { init, publicInfo, setSlots, commands, handle, handleMessage, mainPanel, __test: { renderInfoCard, renderVerifyCard, mainPanel, slotPanel, renderSlotCard, guideEmbed, infoEmbed, db: () => db } };
