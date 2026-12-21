@@ -23,8 +23,14 @@ function ensureFont() {
 }
 
 // ---------- 이름 가리기 (soddu → so**u) ----------
+// 글꼴에 없는 글자(이모지 · 특수문자 · 다른 나라 글자)는 빼요
+function cleanName(name, max = 12) {
+  const c = [...String(name || '').replace(/[^\p{Script=Hangul}A-Za-z0-9_.\-]/gu, '')];
+  if (!c.length) return '익명';
+  return c.length > max ? c.slice(0, max).join('') + '..' : c.join('');
+}
+
 function maskName(name) {
-  // 글꼴에 없는 글자(이모지 · 특수문자 · 다른 나라 글자)는 빼요
   let c = [...String(name || '').replace(/[^\p{Script=Hangul}A-Za-z0-9_.\-]/gu, '')];
   if (!c.length) c = [...'익명'];
   if (c.length <= 2) return c[0] + '*';
@@ -780,7 +786,9 @@ function renderHangGif(list, userId, px = 600) {
   const page = idx < 0 ? pageCount(list.length) - 1 : Math.floor(idx / PER_PAGE);
   const items = pageItems(list, page);
   const me = items.find((it) => it.id === userId) || { x: 590, y: 302, rot: 0, s: 98, id: userId, name: '' };
-  const meName = maskName(me.name);
+  // 본인한테만 보이는 GIF라서 내 이름은 가리지 않아요
+  const meName = cleanName(me.name, 12);
+  const meLabel = cleanName(me.name, 6);
   const sc = px / W;
   const ph = Math.round(H * sc);
 
@@ -830,7 +838,7 @@ function renderHangGif(list, userId, px = 600) {
         angle = me.rot + 0.3 * Math.exp(-3.5 * st) * Math.cos(st * Math.PI * 5);
         glow = 0.6 + 0.3 * Math.sin(f / 2.5);
       }
-      drawSock(ctx, me.x, y, s, userId, meName, angle, glow);
+      drawSock(ctx, me.x, y, s, userId, meLabel, angle, glow);
       if (dt >= 1) drawPointer(ctx, me.x + 0.12 * me.s, me.y - 16 - Math.abs(Math.sin(f / 3)) * 12);
     }
     ctx.restore();
@@ -945,4 +953,4 @@ function renderHangGif(list, userId, px = 600) {
   return Buffer.from(gif.bytes());
 }
 
-module.exports = { renderPage, renderHangGif, maskName, pageCount, PER_PAGE };
+module.exports = { renderPage, renderHangGif, maskName, cleanName, pageCount, PER_PAGE };
