@@ -523,14 +523,27 @@ client.once('ready', async () => {
         .addChannelOption(option => option.setName('채널').setDescription('대상 채널 (비우면 서버의 모든 채널·스레드)').addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.GuildVoice, ChannelType.GuildForum, ChannelType.PublicThread, ChannelType.PrivateThread, ChannelType.AnnouncementThread).setRequired(false));
 
     // 명령어 등록 - 한 번에 덮어쓰기. 기다리지 않아요!
-    // (디스코드가 한도 때문에 몇 시간 기다리라고 해도, 사이트·티켓 같은 나머지 기능은 바로 켜져요)
-    client.application.commands
-        .set([
+    // 명령어가 바뀌었을 때만 디스코드에 다시 보내요 (재시작할 때마다 보내면 요청 제한에 걸려서 명령어가 늦게 생겨요)
+    {
+        const globalCommands = [
             logCommand, editLogCommand, dmCommand, recoverCommand, infoSetCommand, backupCommand, panelCommand, removeReactionCommand,
-            ...calcCommand.commands(), ...deposit.commands(), ...reviewReminder.commands(), ...applyPanel.commands(), ...seller.commands(), ...transcript.commands(), ...christmasSock.commands(),
-        ])
-        .then(() => console.log('슬래시 명령어 등록 완료'))
-        .catch((error) => console.error('슬래시 명령어 등록 실패 (봇은 계속 동작해요):', error.message));
+            ...calcCommand.commands(), ...deposit.commands(), ...reviewReminder.commands(), ...applyPanel.commands(), ...seller.commands(), ...transcript.commands(),
+        ];
+        const cmdHash = require('crypto').createHash('sha1')
+            .update(JSON.stringify(globalCommands.map((c) => (c.toJSON ? c.toJSON() : c))))
+            .digest('hex');
+        if (store.getMeta('globalCommandsHash') === cmdHash) {
+            console.log('슬래시 명령어 변경 없음 - 등록 건너뜀');
+        } else {
+            client.application.commands
+                .set(globalCommands)
+                .then(() => {
+                    store.setMeta('globalCommandsHash', cmdHash);
+                    console.log('슬래시 명령어 등록 완료');
+                })
+                .catch((error) => console.error('슬래시 명령어 등록 실패 (봇은 계속 동작해요):', error.message));
+        }
+    }
 
     // 티켓 / 퇴장 메시지 + 웹 대시보드 시작
     tickets.init(client);
@@ -569,6 +582,8 @@ client.once('ready', async () => {
         // 명령어 등록 때문에 오래 기다릴 수 있어서 서로 막지 않게 따로 돌려요
         ownerTools.init(client, { homeGuildId }).catch((e) => console.error('[주인] 시작 실패:', e.message));
         guildTracker.init(client, { dataDir: store.DATA_DIR, homeGuildId }).catch((e) => console.error('[봇서버] 시작 실패:', e.message));
+        // /양말설정 - SODDU SHOP 서버 전용 (서버 명령어라 바로 생겨요)
+        christmasSock.registerGuild(client, homeGuildId).catch((e) => console.error('[양말] 명령어 등록 실패:', e.message));
     } catch (e) {
         console.error('[봇서버] 시작 실패:', e);
     }

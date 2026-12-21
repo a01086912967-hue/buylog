@@ -489,6 +489,14 @@ function commands() {
   return [commandData];
 }
 
+// SODDU SHOP 서버에만 /양말설정 등록 (서버 명령어는 바로 반영돼요)
+async function registerGuild(client, guildId) {
+  if (!guildId) { console.error('[양말] 홈 서버를 못 찾아서 /양말설정을 등록 못 했어요 (HOME_GUILD_ID 환경변수 확인)'); return; }
+  const guild = await client.guilds.fetch(guildId);
+  await guild.commands.create(commandData.toJSON());
+  console.log(`[양말] /양말설정 등록 완료 (${guild.name})`);
+}
+
 function init(client, opts = {}) {
   if (opts.isAdmin) isAdminFn = (m) => { try { return !!m && opts.isAdmin(m); } catch { return false; } };
   if (started) return;
@@ -518,4 +526,4 @@ async function handle(i) {
   return false;
 }
 
-module.exports = { commands, init, handle };
+module.exports = { commands, registerGuild, init, handle };
