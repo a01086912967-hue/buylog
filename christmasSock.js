@@ -165,7 +165,7 @@ const btn = (id, label, style = ButtonStyle.Secondary) =>
 const row = (...c) => new ActionRowBuilder().addComponents(...c);
 
 // ---------- 메인 패널 ----------
-function panelContainer() {
+function panelContainer(preview = false) {
   const count = Object.keys(data.participants).length;
   const c = box();
   c.addTextDisplayComponents(txt(`# 🎄 ${data.text.title}\n${data.text.description}`));
@@ -190,10 +190,10 @@ function panelContainer() {
   if (data.closed && !data.revealed) c.addTextDisplayComponents(txt('-# 양말 걸기가 마감됐어요.'));
 
   c.addSeparatorComponents(sep());
-  const off = isOver() || data.closed;
+  const off = preview || isOver() || data.closed;
   c.addActionRowComponents(row(
     btn('sock:hang', data.text.button, ButtonStyle.Danger).setEmoji('🧦').setDisabled(off),
-    btn('sock:check', '내 양말 보기'),
+    btn('sock:check', '내 양말 보기').setDisabled(preview),
   ));
   if (data.guildName) c.addTextDisplayComponents(txt(`-# ${data.guildName}`));
   return c;
@@ -237,6 +237,30 @@ async function postPanel(client, channel) {
   save();
 }
 
+// ---------- DM 메시지 ----------
+function hungDmContainer(uid) {
+  const c = box();
+  c.addTextDisplayComponents(txt(`## 🧦 양말이 걸렸어요\n${fill(data.text.hungDm, uid)}`));
+  c.addSeparatorComponents(sep());
+  c.addTextDisplayComponents(txt(
+    `**🎄 크리스마스까지** \`${leftText()}\`\n**🎁 선물 공개** \`${kst(data.revealAt)}\``));
+  if (data.guildName) c.addTextDisplayComponents(txt(`-# ${data.guildName}`));
+  return c;
+}
+
+function resultDmContainer(uid, gift) {
+  const c = box();
+  if (gift) {
+    c.addTextDisplayComponents(txt(`## 🎁 양말 속 선물이 도착했어요\n${fill(data.text.revealDm, uid)}`));
+    c.addSeparatorComponents(sep());
+    c.addTextDisplayComponents(txt(`### 🎁 ${gift.name}${gift.desc ? `\n${gift.desc}` : ''}`));
+  } else {
+    c.addTextDisplayComponents(txt(`## 🧦 산타가 다녀갔어요\n${fill(data.text.soldOut, uid)}`));
+  }
+  if (data.guildName) c.addTextDisplayComponents(txt(`-# ${data.guildName}`));
+  return c;
+}
+
 // ---------- 선물 공개 ----------
 let running = false;
 async function reveal(client) {
@@ -251,15 +275,7 @@ async function reveal(client) {
     const results = [];
     for (const [uid, p] of Object.entries(data.participants)) {
       if (p.delivered) { results.push([uid, p]); continue; }
-      const c = box();
-      if (p.gift) {
-        c.addTextDisplayComponents(txt(`## 🎁 양말 속 선물이 도착했어요\n${fill(data.text.revealDm, uid)}`));
-        c.addSeparatorComponents(sep());
-        c.addTextDisplayComponents(txt(`### 🎁 ${p.gift.name}${p.gift.desc ? `\n${p.gift.desc}` : ''}`));
-      } else {
-        c.addTextDisplayComponents(txt(`## 🧦 산타가 다녀갔어요\n${fill(data.text.soldOut, uid)}`));
-      }
-      if (data.guildName) c.addTextDisplayComponents(txt(`-# ${data.guildName}`));
+      const c = resultDmContainer(uid, p.gift);
       try {
         const user = await client.users.fetch(uid);
         await user.send({ components: [c], flags: V2 });
@@ -378,6 +394,13 @@ function settingsContainer(state = {}) {
         }))),
     ));
   }
+
+  c.addActionRowComponents(row(
+    btn('sock:set:preview', '패널 미리보기', ButtonStyle.Primary),
+    btn('sock:set:testhung', '양말 건 DM 테스트'),
+    btn('sock:set:testwin', '당첨 DM 테스트'),
+    btn('sock:set:testlose', '미당첨 DM 테스트'),
+  ));
 
   // 선물 선택했을 때
   const g = state.giftId && data.gifts.find((x) => String(x.id) === String(state.giftId));
@@ -502,6 +525,25 @@ async function handleSettingsButton(i, client) {
       : '-# 아직 아무도 양말을 안 걸었어요.'));
     return i.reply({ components: [c], flags: V2 | EPH, allowedMentions: { parse: [] } });
   }
+  if (id === 'sock:set:preview') {
+    return i.reply({ components: [panelContainer(true)], flags: V2 | EPH });
+  }
+  if (id === 'sock:set:testhung' || id === 'sock:set:testwin' || id === 'sock:set:testlose') {
+    let c;
+    let label;
+    if (id === 'sock:set:testhung') { c = hungDmContainer(i.user.id); label = '양말 건 DM'; }
+    else if (id === 'sock:set:testwin') {
+      const g = data.gifts[0] || { name: '테스트 선물', desc: '' };
+      c = resultDmContainer(i.user.id, { name: g.name, desc: g.desc || '' });
+      label = `당첨 DM (${g.name})`;
+    } else { c = resultDmContainer(i.user.id, false); label = '미당첨 DM'; }
+    try {
+      await i.user.send({ components: [c], flags: V2 });
+      return i.update(settingsView({ note: `${i.user.username}님 DM으로 ${label} 테스트를 보냈어요.` }));
+    } catch {
+      return i.update(settingsView({ note: `${i.user.username}님 DM이 닫혀 있어서 테스트를 못 보냈어요.` }));
+    }
+  }
   if (id === 'sock:set:revealask') {
     if (data.revealed) return i.update(settingsView({ note: '이미 공개했어요. 다시 하려면 먼저 초기화하세요.' }));
     return i.update(settingsView({ confirm: 'reveal' }));
@@ -550,7 +592,7 @@ async function handleSettingsSelect(i, client) {
 async function handleModal(i, client) {
   const done = (note) => (i.isFromMessage()
     ? i.update(settingsView({ note }))
-    : i.reply({ ...settingsView({ note }), flags: V2 | EPH }));
+    : i.reply(settingsView({ note })));
   const id = i.customId;
 
   if (id === 'sock:modal:panel') {
@@ -627,12 +669,7 @@ async function handleButton(i, client) {
     await i.reply({ content: '🧦 양말을 걸었어요! DM을 확인해주세요.', flags: EPH });
     schedulePanelUpdate(client);
 
-    const c = box();
-    c.addTextDisplayComponents(txt(`## 🧦 양말이 걸렸어요\n${fill(data.text.hungDm, uid)}`));
-    c.addSeparatorComponents(sep());
-    c.addTextDisplayComponents(txt(
-      `**🎄 크리스마스까지** \`${leftText()}\`\n**🎁 선물 공개** \`${kst(data.revealAt)}\``));
-    if (data.guildName) c.addTextDisplayComponents(txt(`-# ${data.guildName}`));
+    const c = hungDmContainer(uid);
     try {
       await i.user.send({ components: [c], flags: V2 });
     } catch {
@@ -678,7 +715,7 @@ async function handle(i) {
   try {
     if (i.isChatInputCommand() && i.commandName === '양말설정') {
       if (!canManage(i)) await i.reply({ content: '관리자만 쓸 수 있어요.', flags: EPH });
-      else await i.reply({ ...settingsView(), flags: V2 | EPH });
+      else await i.reply(settingsView());
       return true;
     }
     if (i.isModalSubmit() && i.customId.startsWith('sock:modal:')) {
