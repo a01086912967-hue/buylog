@@ -150,7 +150,8 @@ function fill(text, userId) {
   return text
     .replaceAll('{user}', `<@${userId}>`)
     .replaceAll('{time}', kst(data.revealAt))
-    .replaceAll('{left}', leftText());
+    .replaceAll('{left}', leftText())
+    .replaceAll('{live}', `<t:${Math.floor(revealMs() / 1000)}:R>`);
 }
 
 // ---------- 선물 (당첨 인원만큼 참여자 중에서 추첨) ----------
@@ -465,7 +466,7 @@ function hungDmContainer(uid) {
   addHead(c, `## ${data.dmTitles.hung}\n${fill(data.text.hungDm, uid)}`);
   c.addSeparatorComponents(sep());
   c.addTextDisplayComponents(txt(
-    `**${data.labels.left}** \`${leftText()}\`\n**${data.labels.reveal}** \`${kst(data.revealAt)}\``));
+    `**${data.labels.left}** \`${leftText()}\` <t:${Math.floor(revealMs() / 1000)}:R>\n**${data.labels.reveal}** \`${kst(data.revealAt)}\``));
   if (data.guildName) c.addTextDisplayComponents(txt(`-# ${data.guildName}`));
   return c;
 }
@@ -749,7 +750,7 @@ async function handleSettingsButton(i, client) {
     ));
   }
   if (id === 'sock:set:dmtext') {
-    return i.showModal(new ModalBuilder().setCustomId('sock:modal:dm').setTitle('DM 문구 ({user} {time} {left})').addComponents(
+    return i.showModal(new ModalBuilder().setCustomId('sock:modal:dm').setTitle('DM 문구 ({user} {time} {left} {live})').addComponents(
       input('hungDm', '양말 걸었을 때 DM', data.text.hungDm, TextInputStyle.Paragraph, 2000),
       input('revealDm', '당첨됐을 때 DM', data.text.revealDm, TextInputStyle.Paragraph, 2000),
       input('soldOut', '당첨 안 됐을 때 DM', data.text.soldOut, TextInputStyle.Paragraph, 1000),
@@ -783,7 +784,7 @@ async function handleSettingsButton(i, client) {
     ));
   }
   if (id === 'sock:set:replies') {
-    return i.showModal(new ModalBuilder().setCustomId('sock:modal:replies').setTitle('버튼 누르면 나오는 문구 ({left})').addComponents(
+    return i.showModal(new ModalBuilder().setCustomId('sock:modal:replies').setTitle('버튼 문구 ({left} {live})').addComponents(
       input('hung', '양말 걸었을 때', data.replies.hung, TextInputStyle.Paragraph, 500),
       input('already', '이미 걸었는데 또 눌렀을 때', data.replies.already, TextInputStyle.Paragraph, 500),
       input('waiting', '[내 양말 보기] - 걸어둔 상태', data.replies.waiting, TextInputStyle.Paragraph, 500),
