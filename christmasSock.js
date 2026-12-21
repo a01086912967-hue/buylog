@@ -1,21 +1,25 @@
-// 크리스마스 양말 걸기 이벤트
-// - /양말설정 (관리자) : 패널 · 선물 · 문구 · 공개시간 설정
-// - 패널 버튼 [양말 걸기] → DM 안내, 공개 시간이 되면 참여자 전원에게 선물 DM
+// 크리스마스 양말 걸기 이벤트 (컴포넌트 V2)
+// - /양말설정 (관리자) : 설정 패널 하나에서 패널 · 선물 · 문구 · 공개시간 · 채널 전부 설정
+// - 메인 패널 [양말 걸기] → DM 안내, 공개 시간이 되면 참여자 전원에게 선물 DM
 
 const fs = require('fs');
 const path = require('path');
 const {
-  SlashCommandBuilder, PermissionFlagsBits, EmbedBuilder, ActionRowBuilder,
-  ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle,
-  ChannelType, MessageFlags,
+  SlashCommandBuilder, PermissionFlagsBits, ActionRowBuilder, ButtonBuilder, ButtonStyle,
+  ModalBuilder, TextInputBuilder, TextInputStyle, ChannelType, MessageFlags,
+  ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SeparatorSpacingSize,
+  StringSelectMenuBuilder, ChannelSelectMenuBuilder,
 } = require('discord.js');
 
 // 저장 위치는 다른 데이터(store.js)와 같은 폴더 (Railway Volume)
 const { DATA_DIR } = require('./store');
 const FILE = path.join(DATA_DIR, 'sock.json');
 
+const V2 = MessageFlags.IsComponentsV2;
+const EPH = MessageFlags.Ephemeral;
+
 const DEFAULT = {
-  revealAt: '2026-12-25T21:00:00+09:00',
+  revealAt: '2026-12-25T12:00:00.000Z', // 2026-12-25 21:00 (한국시간)
   revealed: false,
   revealing: false,
   closed: false,
@@ -28,7 +32,7 @@ const DEFAULT = {
     title: '크리스마스 양말 걸기',
     description: '트리 옆에 양말을 걸어두면 크리스마스 밤에 산타가 선물을 넣어줘요.\n아래 버튼을 눌러 양말을 걸어주세요.',
     button: '양말 걸기',
-    hungDm: '{user}님의 양말이 트리에 걸렸어요.\n산타는 {time}에 찾아와요.\n선물을 받으려면 DM을 꼭 열어두세요.',
+    hungDm: '{user}님의 양말이 트리에 걸렸어요.\n산타는 `{time}`에 찾아와요.\n선물을 받으려면 DM을 꼭 열어두세요.',
     revealDm: '메리 크리스마스, {user}님!\n산타가 양말에 선물을 넣어두고 갔어요.',
     soldOut: '산타가 준비한 선물이 모두 나가서 이번엔 빈 양말이에요.\n내년에 다시 찾아올게요.',
   },
@@ -59,37 +63,65 @@ function save() {
   fs.renameSync(tmp, FILE);
 }
 
-// ---------- 도우미 ----------
+// ---------- 시간 ----------
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const unix = () => Math.floor(new Date(data.revealAt).getTime() / 1000);
-const isOver = () => data.revealed || data.revealing || Date.now() >= new Date(data.revealAt).getTime();
+const revealMs = () => new Date(data.revealAt).getTime();
+const isOver = () => data.revealed || data.revealing || Date.now() >= revealMs();
 
-function fill(text, userId) {
-  return text
-    .replaceAll('{user}', `<@${userId}>`)
-    .replaceAll('{time}', `<t:${unix()}:F>`)
-    .replaceAll('{left}', `<t:${unix()}:R>`);
+function kstParts(iso) {
+  const d = new Date(new Date(iso).getTime() + 9 * 3600e3);
+  return {
+    y: d.getUTCFullYear(), mo: d.getUTCMonth() + 1, d: d.getUTCDate(),
+    h: d.getUTCHours(), mi: String(d.getUTCMinutes()).padStart(2, '0'),
+  };
 }
-
+// 12월 25일 21:00
+function kst(iso) {
+  const p = kstParts(iso);
+  return `${p.mo}월 ${p.d}일 ${p.h}:${p.mi}`;
+}
+// 2026-12-25 21:00 (입력 형식)
+function kstInput(iso) {
+  const p = kstParts(iso);
+  return `${p.y}-${String(p.mo).padStart(2, '0')}-${String(p.d).padStart(2, '0')} ${String(p.h).padStart(2, '0')}:${p.mi}`;
+}
 function parseKST(input) {
-  const m = input.trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{2})$/);
+  const m = String(input).trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{2})$/);
   if (!m) return null;
   const p = (n) => String(n).padStart(2, '0');
   const d = new Date(`${m[1]}-${p(m[2])}-${p(m[3])}T${p(m[4])}:${m[5]}:00+09:00`);
   return isNaN(d) ? null : d;
 }
-
-function giftLines(withAdmin) {
-  const pool = data.gifts.filter((g) => g.weight > 0);
-  const total = pool.reduce((s, g) => s + g.weight, 0);
-  return data.gifts.map((g, i) => {
-    if (!withAdmin) return `· ${g.name}`;
-    const pct = total && g.weight > 0 ? ((g.weight / total) * 100).toFixed(1) : '0';
-    const stock = g.stock === -1 ? '무제한' : `${g.stock}개 남음`;
-    return `${i + 1}. **${g.name}** · 확률 ${pct}% · ${stock}${g.desc ? `\n   ${g.desc}` : ''}`;
-  });
+// 3일 4시간 12분
+function leftText() {
+  const ms = revealMs() - Date.now();
+  if (ms <= 0) return '곧 도착';
+  const m = Math.ceil(ms / 60000);
+  const d = Math.floor(m / 1440);
+  const h = Math.floor((m % 1440) / 60);
+  const mm = m % 60;
+  const out = [];
+  if (d) out.push(`${d}일`);
+  if (d || h) out.push(`${h}시간`);
+  out.push(`${mm}분`);
+  return out.join(' ');
 }
 
+function fill(text, userId) {
+  return text
+    .replaceAll('{user}', `<@${userId}>`)
+    .replaceAll('{time}', kst(data.revealAt))
+    .replaceAll('{left}', leftText());
+}
+
+// ---------- 선물 ----------
+function giftPct(g) {
+  const total = data.gifts.filter((x) => x.weight > 0).reduce((s, x) => s + x.weight, 0);
+  return total && g.weight > 0 ? ((g.weight / total) * 100).toFixed(1) : '0';
+}
+function stockText(g) {
+  return g.stock === -1 ? '무제한' : `${g.stock}개 남음`;
+}
 function pickGift() {
   const pool = data.gifts.filter((g) => g.weight > 0 && g.stock !== 0);
   const total = pool.reduce((s, g) => s + g.weight, 0);
@@ -105,45 +137,52 @@ function pickGift() {
   return null;
 }
 
-// ---------- 메인 패널 ----------
-function panelEmbed() {
-  const count = Object.keys(data.participants).length;
-  const t = unix();
-  const e = new EmbedBuilder()
-    .setColor(data.color)
-    .setTitle(`🎄 ${data.text.title}`)
-    .setDescription(data.text.description)
-    .addFields(
-      {
-        name: '🎅 산타 도착까지',
-        value: data.revealed
-          ? '산타가 다녀갔어요. DM을 확인해주세요!'
-          : data.revealing
-            ? '산타가 선물을 나눠주는 중이에요...'
-            : `<t:${t}:R>\n<t:${t}:F>`,
-        inline: true,
-      },
-      { name: '🧦 걸린 양말', value: `${count}개`, inline: true },
-    );
-  if (data.showGifts && data.gifts.length) {
-    e.addFields({ name: '🎁 산타가 준비한 선물', value: giftLines(false).join('\n').slice(0, 1024) });
-  }
-  if (data.closed && !data.revealed) e.addFields({ name: '안내', value: '양말 걸기가 마감됐어요.' });
-  if (data.guildName) e.setFooter({ text: data.guildName });
-  return e;
-}
+// ---------- V2 도우미 ----------
+const txt = (c) => new TextDisplayBuilder().setContent(c);
+const sep = (big) => new SeparatorBuilder().setDivider(true)
+  .setSpacing(big ? SeparatorSpacingSize.Large : SeparatorSpacingSize.Small);
+const box = () => new ContainerBuilder().setAccentColor(parseInt(data.color.slice(1), 16));
+const btn = (id, label, style = ButtonStyle.Secondary) =>
+  new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
+const row = (...c) => new ActionRowBuilder().addComponents(...c);
 
-function panelRow() {
+// ---------- 메인 패널 ----------
+function panelContainer() {
+  const count = Object.keys(data.participants).length;
+  const c = box();
+  c.addTextDisplayComponents(txt(`# 🎄 ${data.text.title}\n${data.text.description}`));
+  c.addSeparatorComponents(sep());
+
+  let left;
+  if (data.revealed) left = '`산타가 다녀갔어요`';
+  else if (data.revealing) left = '`산타가 선물을 나눠주는 중`';
+  else left = `\`${leftText()}\``;
+
+  c.addTextDisplayComponents(txt([
+    `**🎄 크리스마스까지**\n${left}`,
+    `**🎁 선물 공개**\n\`${kst(data.revealAt)}\``,
+    `**🧦 걸린 양말**\n\`${count}개\``,
+  ].join('\n\n')));
+
+  if (data.showGifts && data.gifts.length) {
+    c.addSeparatorComponents(sep());
+    c.addTextDisplayComponents(txt(
+      `**산타가 준비한 선물**\n${data.gifts.map((g) => `- ${g.name}`).join('\n')}`.slice(0, 1500)));
+  }
+  if (data.closed && !data.revealed) c.addTextDisplayComponents(txt('-# 양말 걸기가 마감됐어요.'));
+
+  c.addSeparatorComponents(sep());
   const off = isOver() || data.closed;
-  return new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('sock:hang').setLabel(data.text.button).setEmoji('🧦')
-      .setStyle(ButtonStyle.Danger).setDisabled(off),
-    new ButtonBuilder().setCustomId('sock:check').setLabel('내 양말 보기')
-      .setStyle(ButtonStyle.Secondary),
-  );
+  c.addActionRowComponents(row(
+    btn('sock:hang', data.text.button, ButtonStyle.Danger).setEmoji('🧦').setDisabled(off),
+    btn('sock:check', '내 양말 보기'),
+  ));
+  if (data.guildName) c.addTextDisplayComponents(txt(`-# ${data.guildName}`));
+  return c;
 }
 
 let updateTimer = null;
+let lastLeft = '';
 function schedulePanelUpdate(client, delay = 3000) {
   if (updateTimer) return;
   updateTimer = setTimeout(async () => {
@@ -158,10 +197,26 @@ async function updatePanel(client) {
   try {
     const ch = await client.channels.fetch(channelId);
     const msg = await ch.messages.fetch(messageId);
-    await msg.edit({ embeds: [panelEmbed()], components: [panelRow()] });
+    lastLeft = leftText();
+    await msg.edit({ components: [panelContainer()], flags: V2 });
   } catch (err) {
     console.error('[양말] 패널 수정 실패:', err.message);
   }
+}
+
+async function postPanel(client, channel) {
+  // 예전 패널은 지워요
+  if (data.panel.channelId && data.panel.messageId) {
+    try {
+      const old = await client.channels.fetch(data.panel.channelId);
+      const msg = await old.messages.fetch(data.panel.messageId);
+      await msg.delete();
+    } catch {}
+  }
+  data.guildName = channel.guild?.name || data.guildName;
+  const msg = await channel.send({ components: [panelContainer()], flags: V2 });
+  data.panel = { channelId: channel.id, messageId: msg.id };
+  save();
 }
 
 // ---------- 선물 공개 ----------
@@ -181,14 +236,16 @@ async function reveal(client) {
         p.gift = pickGift() || false; // false = 선물 없음
         save();
       }
-      const e = new EmbedBuilder().setColor(data.color).setTitle('🎁 양말 속 선물이 도착했어요');
-      let desc = fill(data.text.revealDm, uid) + '\n\n';
-      desc += p.gift ? `**🎁 ${p.gift.name}**${p.gift.desc ? `\n${p.gift.desc}` : ''}` : fill(data.text.soldOut, uid);
-      e.setDescription(desc);
-      if (data.guildName) e.setFooter({ text: data.guildName });
+      const c = box();
+      c.addTextDisplayComponents(txt(`## 🎁 양말 속 선물이 도착했어요\n${fill(data.text.revealDm, uid)}`));
+      c.addSeparatorComponents(sep());
+      c.addTextDisplayComponents(txt(p.gift
+        ? `### 🎁 ${p.gift.name}${p.gift.desc ? `\n${p.gift.desc}` : ''}`
+        : fill(data.text.soldOut, uid)));
+      if (data.guildName) c.addTextDisplayComponents(txt(`-# ${data.guildName}`));
       try {
         const user = await client.users.fetch(uid);
-        await user.send({ embeds: [e] });
+        await user.send({ components: [c], flags: V2 });
         p.dmFailed = false;
       } catch {
         p.dmFailed = true;
@@ -214,232 +271,316 @@ async function sendLog(client, results) {
   try {
     const ch = await client.channels.fetch(data.logChannelId);
     const lines = results.map(([uid, p]) =>
-      `<@${uid}> → ${p.gift ? p.gift.name : '선물 없음'}${p.dmFailed ? ' (DM 실패)' : ''}`);
+      `<@${uid}> → ${p.gift ? `**${p.gift.name}**` : '`선물 없음`'}${p.dmFailed ? ' `DM 실패`' : ''}`);
     if (!lines.length) lines.push('참여자가 없었어요.');
-    let chunk = '';
     const chunks = [];
+    let chunk = '';
     for (const l of lines) {
-      if ((chunk + l).length > 3900) { chunks.push(chunk); chunk = ''; }
+      if ((chunk + l).length > 3500) { chunks.push(chunk); chunk = ''; }
       chunk += l + '\n';
     }
     chunks.push(chunk);
     for (let i = 0; i < chunks.length; i++) {
-      await ch.send({
-        embeds: [new EmbedBuilder().setColor(data.color)
-          .setTitle(`🎄 양말 선물 결과 ${chunks.length > 1 ? `(${i + 1}/${chunks.length})` : ''}`)
-          .setDescription(chunks[i])],
-        allowedMentions: { parse: [] },
-      });
+      const c = box();
+      c.addTextDisplayComponents(txt(
+        `## 🎄 양말 선물 결과${chunks.length > 1 ? ` (${i + 1}/${chunks.length})` : ''}\n` +
+        `참여 \`${results.length}명\` · DM 실패 \`${results.filter(([, p]) => p.dmFailed).length}명\``));
+      c.addSeparatorComponents(sep());
+      c.addTextDisplayComponents(txt(chunks[i]));
+      await ch.send({ components: [c], flags: V2, allowedMentions: { parse: [] } });
     }
   } catch (err) {
     console.error('[양말] 로그 전송 실패:', err.message);
   }
 }
 
-// ---------- 슬래시 명령어 ----------
+// ---------- 설정 패널 (/양말설정) ----------
 const commandData = new SlashCommandBuilder()
   .setName('양말설정')
-  .setDescription('크리스마스 양말 걸기 설정')
+  .setDescription('크리스마스 양말 걸기 설정 패널 열기')
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
-  .setDMPermission(false)
-  .addSubcommand((s) => s.setName('패널').setDescription('양말 걸기 메인 패널 올리기')
-    .addChannelOption((o) => o.setName('채널').setDescription('패널을 올릴 채널 (비우면 지금 채널)')
-      .addChannelTypes(ChannelType.GuildText)))
-  .addSubcommand((s) => s.setName('패널문구').setDescription('패널 제목/설명/버튼 이름 수정'))
-  .addSubcommand((s) => s.setName('dm문구').setDescription('양말 건 DM / 선물 공개 DM 문구 수정'))
-  .addSubcommand((s) => s.setName('공개시간').setDescription('산타 도착(선물 공개) 시간 설정')
-    .addStringOption((o) => o.setName('시간').setDescription('한국시간, 예: 2026-12-25 21:00').setRequired(true)))
-  .addSubcommand((s) => s.setName('선물추가').setDescription('선물 추가')
-    .addStringOption((o) => o.setName('이름').setDescription('선물 이름').setRequired(true))
-    .addIntegerOption((o) => o.setName('확률').setDescription('뽑힐 비중 (숫자가 클수록 잘 나옴)').setRequired(true).setMinValue(1))
-    .addIntegerOption((o) => o.setName('수량').setDescription('준비 수량 (비우면 무제한)').setMinValue(1))
-    .addStringOption((o) => o.setName('설명').setDescription('DM에 같이 나올 설명 (받는 방법 등)')))
-  .addSubcommand((s) => s.setName('선물수정').setDescription('선물 수정')
-    .addIntegerOption((o) => o.setName('번호').setDescription('선물목록 번호').setRequired(true).setMinValue(1))
-    .addStringOption((o) => o.setName('이름').setDescription('새 이름'))
-    .addIntegerOption((o) => o.setName('확률').setDescription('새 비중 (0이면 안 나옴)').setMinValue(0))
-    .addIntegerOption((o) => o.setName('수량').setDescription('새 수량 (-1이면 무제한)').setMinValue(-1))
-    .addStringOption((o) => o.setName('설명').setDescription('새 설명')))
-  .addSubcommand((s) => s.setName('선물삭제').setDescription('선물 삭제')
-    .addIntegerOption((o) => o.setName('번호').setDescription('선물목록 번호').setRequired(true).setMinValue(1)))
-  .addSubcommand((s) => s.setName('선물목록').setDescription('선물 목록과 확률 보기'))
-  .addSubcommand((s) => s.setName('선물표시').setDescription('패널에 선물 이름 보여줄지 설정')
-    .addBooleanOption((o) => o.setName('켜기').setDescription('보여주기').setRequired(true)))
-  .addSubcommand((s) => s.setName('로그채널').setDescription('누가 뭘 받았는지 결과가 올라갈 관리자 채널')
-    .addChannelOption((o) => o.setName('채널').setDescription('로그 채널').setRequired(true)
-      .addChannelTypes(ChannelType.GuildText)))
-  .addSubcommand((s) => s.setName('색상').setDescription('패널/DM 색상')
-    .addStringOption((o) => o.setName('색').setDescription('예: #C0392B').setRequired(true)))
-  .addSubcommand((s) => s.setName('마감').setDescription('양말 걸기 마감/다시 열기')
-    .addBooleanOption((o) => o.setName('마감').setDescription('true = 마감, false = 다시 열기').setRequired(true)))
-  .addSubcommand((s) => s.setName('참여자').setDescription('양말 건 사람 보기'))
-  .addSubcommand((s) => s.setName('지금공개').setDescription('시간 상관없이 지금 바로 선물 공개'))
-  .addSubcommand((s) => s.setName('초기화').setDescription('참여자와 공개 기록 초기화 (선물 설정은 유지)'));
+  .setDMPermission(false);
+
+function settingsContainer(state = {}) {
+  const count = Object.keys(data.participants).length;
+  const status = data.revealed ? '공개 완료' : data.revealing ? '공개 중' : data.closed ? '마감' : '진행 중';
+  const c = box();
+
+  c.addTextDisplayComponents(txt(`## 🧦 양말 걸기 설정${state.note ? `\n> ${state.note}` : ''}`));
+  c.addTextDisplayComponents(txt([
+    `**상태** \`${status}\` · **걸린 양말** \`${count}개\``,
+    `**선물 공개** \`${kstInput(data.revealAt)}\`${data.revealed ? '' : ` · \`${leftText()} 남음\``}`,
+    `**메인 패널** ${data.panel.channelId ? `<#${data.panel.channelId}>` : '`아직 안 올림`'}`,
+    `**결과 로그 채널** ${data.logChannelId ? `<#${data.logChannelId}>` : '`없음`'}`,
+    `**색상** \`${data.color}\` · **패널에 선물 표시** \`${data.showGifts ? '켜짐' : '꺼짐'}\``,
+  ].join('\n')));
+  c.addSeparatorComponents(sep());
+
+  const giftText = data.gifts.length
+    ? data.gifts.map((g, i) =>
+      `**${i + 1}. ${g.name}** · 확률 \`${giftPct(g)}%\` · \`${stockText(g)}\``).join('\n')
+    : '-# 아직 선물이 없어요. [선물 추가]로 넣어주세요.';
+  c.addTextDisplayComponents(txt(`### 🎁 선물 \`${data.gifts.length}개\`\n${giftText}`.slice(0, 1800)));
+  c.addSeparatorComponents(sep());
+
+  c.addActionRowComponents(row(
+    btn('sock:set:paneltext', '패널 문구'),
+    btn('sock:set:dmtext', 'DM 문구'),
+    btn('sock:set:time', '공개 시간'),
+    btn('sock:set:color', '색상'),
+  ));
+  c.addActionRowComponents(row(
+    btn('sock:set:giftadd', '선물 추가', ButtonStyle.Success),
+    btn('sock:set:showgifts', data.showGifts ? '선물 표시 끄기' : '선물 표시 켜기'),
+    btn('sock:set:close', data.closed ? '다시 열기' : '마감하기'),
+    btn('sock:set:people', '참여자 보기'),
+  ));
+  c.addActionRowComponents(row(
+    new ChannelSelectMenuBuilder().setCustomId('sock:set:panelch')
+      .setPlaceholder('메인 패널 올릴 채널 선택').setChannelTypes(ChannelType.GuildText),
+  ));
+  c.addActionRowComponents(row(
+    new ChannelSelectMenuBuilder().setCustomId('sock:set:logch')
+      .setPlaceholder('결과 로그 채널 선택 (누가 뭘 받았는지)').setChannelTypes(ChannelType.GuildText),
+  ));
+  if (data.gifts.length) {
+    c.addActionRowComponents(row(
+      new StringSelectMenuBuilder().setCustomId('sock:set:gift').setPlaceholder('수정하거나 삭제할 선물 선택')
+        .addOptions(data.gifts.slice(0, 25).map((g, i) => ({
+          label: `${i + 1}. ${g.name}`.slice(0, 100),
+          description: `확률 ${giftPct(g)}% · ${stockText(g)}`.slice(0, 100),
+          value: String(g.id),
+        }))),
+    ));
+  }
+
+  // 선물 선택했을 때
+  const g = state.giftId && data.gifts.find((x) => String(x.id) === String(state.giftId));
+  if (g) {
+    c.addSeparatorComponents(sep());
+    c.addTextDisplayComponents(txt(`**선택한 선물: ${g.name}**${g.desc ? `\n${g.desc}` : ''}`));
+    c.addActionRowComponents(row(
+      btn(`sock:set:giftedit:${g.id}`, '수정', ButtonStyle.Primary),
+      btn(`sock:set:giftdel:${g.id}`, '삭제', ButtonStyle.Danger),
+      btn('sock:set:refresh', '취소'),
+    ));
+  } else if (state.confirm) {
+    c.addSeparatorComponents(sep());
+    c.addTextDisplayComponents(txt(state.confirm === 'reveal'
+      ? `**지금 바로 선물을 공개할까요?**\n참여자 \`${count}명\`에게 선물 DM이 가요. 되돌릴 수 없어요.`
+      : '**참여자와 공개 기록을 초기화할까요?**\n걸린 양말이 전부 사라져요. 선물 설정은 그대로예요.'));
+    c.addActionRowComponents(row(
+      btn(state.confirm === 'reveal' ? 'sock:set:revealyes' : 'sock:set:resetyes', '확인', ButtonStyle.Danger),
+      btn('sock:set:refresh', '취소'),
+    ));
+  } else {
+    c.addActionRowComponents(row(
+      btn('sock:set:revealask', '지금 공개', ButtonStyle.Danger),
+      btn('sock:set:resetask', '초기화', ButtonStyle.Danger),
+      btn('sock:set:refresh', '새로고침'),
+    ));
+  }
+  return c;
+}
+
+const settingsView = (state) => ({ components: [settingsContainer(state)], flags: V2 });
+
+// ---------- 모달 ----------
+function input(id, label, value, style, max, required = true) {
+  const t = new TextInputBuilder().setCustomId(id).setLabel(label).setStyle(style)
+    .setMaxLength(max).setRequired(required);
+  if (value !== undefined && value !== null && String(value) !== '') t.setValue(String(value).slice(0, max));
+  return row(t);
+}
+
+function giftModal(id, g) {
+  return new ModalBuilder().setCustomId(id).setTitle(g ? '선물 수정' : '선물 추가').addComponents(
+    input('name', '선물 이름', g?.name, TextInputStyle.Short, 80),
+    input('weight', '확률 비중 (숫자가 클수록 잘 나와요, 0 = 안 나옴)', g ? g.weight : '1', TextInputStyle.Short, 6),
+    input('stock', '수량 (비우면 무제한)', g && g.stock !== -1 ? g.stock : '', TextInputStyle.Short, 6, false),
+    input('desc', '설명 (받는 방법 등, DM에 같이 나와요)', g?.desc, TextInputStyle.Paragraph, 500, false),
+  );
+}
+
+function readGift(i) {
+  const name = i.fields.getTextInputValue('name').trim();
+  const weight = Number(i.fields.getTextInputValue('weight').trim());
+  const stockRaw = i.fields.getTextInputValue('stock').trim();
+  const stock = stockRaw === '' ? -1 : Number(stockRaw);
+  const desc = i.fields.getTextInputValue('desc').trim();
+  if (!name) return { error: '선물 이름을 넣어주세요.' };
+  if (!Number.isInteger(weight) || weight < 0) return { error: '확률 비중은 0 이상의 숫자로 넣어주세요.' };
+  if (!Number.isInteger(stock) || stock < -1) return { error: '수량은 숫자로 넣거나 비워주세요.' };
+  return { name, weight, stock, desc };
+}
 
 // ---------- 처리 ----------
-const eph = { flags: MessageFlags.Ephemeral };
+let isAdminFn = () => false;
+const canManage = (i) => !!(i.memberPermissions?.has(PermissionFlagsBits.ManageGuild) || isAdminFn(i.member));
 
-async function handleCommand(i, client) {
-  if (!(i.memberPermissions?.has(PermissionFlagsBits.ManageGuild) || isAdminFn(i.member))) {
-    return i.reply({ content: '관리자만 쓸 수 있어요.', ...eph });
+async function handleSettingsButton(i, client) {
+  const id = i.customId;
+
+  if (id === 'sock:set:paneltext') {
+    return i.showModal(new ModalBuilder().setCustomId('sock:modal:panel').setTitle('패널 문구').addComponents(
+      input('title', '제목', data.text.title, TextInputStyle.Short, 100),
+      input('description', '설명', data.text.description, TextInputStyle.Paragraph, 2000),
+      input('button', '버튼 이름', data.text.button, TextInputStyle.Short, 40),
+    ));
   }
-  const sub = i.options.getSubcommand();
-
-  if (sub === '패널') {
-    const ch = i.options.getChannel('채널') || i.channel;
-    data.guildName = i.guild.name;
-    const msg = await ch.send({ embeds: [panelEmbed()], components: [panelRow()] });
-    data.panel = { channelId: ch.id, messageId: msg.id };
-    save();
-    return i.reply({ content: `${ch}에 양말 걸기 패널을 올렸어요.`, ...eph });
+  if (id === 'sock:set:dmtext') {
+    return i.showModal(new ModalBuilder().setCustomId('sock:modal:dm').setTitle('DM 문구 ({user} {time} {left})').addComponents(
+      input('hungDm', '양말 걸었을 때 DM', data.text.hungDm, TextInputStyle.Paragraph, 2000),
+      input('revealDm', '선물 공개 DM', data.text.revealDm, TextInputStyle.Paragraph, 2000),
+      input('soldOut', '선물이 다 떨어졌을 때 DM', data.text.soldOut, TextInputStyle.Paragraph, 1000),
+    ));
   }
-
-  if (sub === '패널문구') {
-    const modal = new ModalBuilder().setCustomId('sock:modal:panel').setTitle('패널 문구 수정').addComponents(
-      row(input('title', '제목', data.text.title, TextInputStyle.Short, 100)),
-      row(input('description', '설명', data.text.description, TextInputStyle.Paragraph, 2000)),
-      row(input('button', '버튼 이름', data.text.button, TextInputStyle.Short, 40)),
-    );
-    return i.showModal(modal);
+  if (id === 'sock:set:time') {
+    return i.showModal(new ModalBuilder().setCustomId('sock:modal:time').setTitle('선물 공개 시간 (한국시간)').addComponents(
+      input('time', '예: 2026-12-25 21:00', kstInput(data.revealAt), TextInputStyle.Short, 20),
+    ));
   }
-
-  if (sub === 'dm문구') {
-    const modal = new ModalBuilder().setCustomId('sock:modal:dm').setTitle('DM 문구 ({user} {time} {left} 사용 가능)').addComponents(
-      row(input('hungDm', '양말 걸었을 때 DM', data.text.hungDm, TextInputStyle.Paragraph, 2000)),
-      row(input('revealDm', '선물 공개 DM', data.text.revealDm, TextInputStyle.Paragraph, 2000)),
-      row(input('soldOut', '선물이 다 떨어졌을 때 DM', data.text.soldOut, TextInputStyle.Paragraph, 1000)),
-    );
-    return i.showModal(modal);
+  if (id === 'sock:set:color') {
+    return i.showModal(new ModalBuilder().setCustomId('sock:modal:color').setTitle('색상').addComponents(
+      input('color', '예: #C0392B', data.color, TextInputStyle.Short, 7),
+    ));
   }
-
-  if (sub === '공개시간') {
-    const d = parseKST(i.options.getString('시간'));
-    if (!d) return i.reply({ content: '형식이 틀렸어요. 예: `2026-12-25 21:00`', ...eph });
-    data.revealAt = d.toISOString();
-    save();
-    schedulePanelUpdate(client, 0);
-    return i.reply({ content: `산타 도착 시간을 <t:${unix()}:F> (<t:${unix()}:R>)로 바꿨어요.`, ...eph });
+  if (id === 'sock:set:giftadd') return i.showModal(giftModal('sock:modal:giftadd'));
+  if (id.startsWith('sock:set:giftedit:')) {
+    const g = data.gifts.find((x) => String(x.id) === id.split(':').pop());
+    if (!g) return i.update(settingsView({ note: '그 선물을 찾을 수 없어요.' }));
+    return i.showModal(giftModal(`sock:modal:giftedit:${g.id}`, g));
   }
-
-  if (sub === '선물추가') {
-    data.gifts.push({
-      id: Date.now(),
-      name: i.options.getString('이름'),
-      weight: i.options.getInteger('확률'),
-      stock: i.options.getInteger('수량') ?? -1,
-      desc: i.options.getString('설명') || '',
-    });
-    save();
-    schedulePanelUpdate(client, 0);
-    return i.reply({ content: `선물을 추가했어요.\n\n${giftLines(true).join('\n')}`, ...eph });
-  }
-
-  if (sub === '선물수정') {
-    const g = data.gifts[i.options.getInteger('번호') - 1];
-    if (!g) return i.reply({ content: '그 번호의 선물이 없어요.', ...eph });
-    const name = i.options.getString('이름');
-    const weight = i.options.getInteger('확률');
-    const stock = i.options.getInteger('수량');
-    const desc = i.options.getString('설명');
-    if (name !== null) g.name = name;
-    if (weight !== null) g.weight = weight;
-    if (stock !== null) g.stock = stock;
-    if (desc !== null) g.desc = desc;
-    save();
-    schedulePanelUpdate(client, 0);
-    return i.reply({ content: `수정했어요.\n\n${giftLines(true).join('\n')}`, ...eph });
-  }
-
-  if (sub === '선물삭제') {
-    const idx = i.options.getInteger('번호') - 1;
-    if (!data.gifts[idx]) return i.reply({ content: '그 번호의 선물이 없어요.', ...eph });
+  if (id.startsWith('sock:set:giftdel:')) {
+    const idx = data.gifts.findIndex((x) => String(x.id) === id.split(':').pop());
+    if (idx < 0) return i.update(settingsView({ note: '그 선물을 찾을 수 없어요.' }));
     const [g] = data.gifts.splice(idx, 1);
     save();
     schedulePanelUpdate(client, 0);
-    return i.reply({ content: `**${g.name}**을(를) 삭제했어요.`, ...eph });
+    return i.update(settingsView({ note: `${g.name} 선물을 삭제했어요.` }));
   }
-
-  if (sub === '선물목록') {
-    const lines = giftLines(true);
-    return i.reply({ content: lines.length ? lines.join('\n').slice(0, 1900) : '아직 선물이 없어요. `/양말설정 선물추가`로 추가해주세요.', ...eph });
-  }
-
-  if (sub === '선물표시') {
-    data.showGifts = i.options.getBoolean('켜기');
+  if (id === 'sock:set:showgifts') {
+    data.showGifts = !data.showGifts;
     save();
     schedulePanelUpdate(client, 0);
-    return i.reply({ content: `패널 선물 표시: ${data.showGifts ? '켜짐' : '꺼짐'}`, ...eph });
+    return i.update(settingsView({ note: `패널 선물 표시를 ${data.showGifts ? '켰어요' : '껐어요'}.` }));
   }
-
-  if (sub === '로그채널') {
-    data.logChannelId = i.options.getChannel('채널').id;
-    save();
-    return i.reply({ content: `결과 로그 채널을 <#${data.logChannelId}>로 설정했어요.`, ...eph });
-  }
-
-  if (sub === '색상') {
-    const c = i.options.getString('색').trim();
-    if (!/^#?[0-9a-fA-F]{6}$/.test(c)) return i.reply({ content: '예: `#C0392B` 형식으로 입력해주세요.', ...eph });
-    data.color = c.startsWith('#') ? c : '#' + c;
+  if (id === 'sock:set:close') {
+    data.closed = !data.closed;
     save();
     schedulePanelUpdate(client, 0);
-    return i.reply({ content: `색상을 ${data.color}로 바꿨어요.`, ...eph });
+    return i.update(settingsView({ note: data.closed ? '양말 걸기를 마감했어요.' : '양말 걸기를 다시 열었어요.' }));
   }
-
-  if (sub === '마감') {
-    data.closed = i.options.getBoolean('마감');
-    save();
-    schedulePanelUpdate(client, 0);
-    return i.reply({ content: data.closed ? '양말 걸기를 마감했어요.' : '양말 걸기를 다시 열었어요.', ...eph });
-  }
-
-  if (sub === '참여자') {
+  if (id === 'sock:set:people') {
     const ids = Object.keys(data.participants);
-    const list = ids.slice(0, 80).map((id) => `<@${id}>`).join(' ');
-    return i.reply({
-      content: `🧦 걸린 양말: **${ids.length}개**\n${list}${ids.length > 80 ? ` 외 ${ids.length - 80}명` : ''}`,
-      allowedMentions: { parse: [] },
-      ...eph,
-    });
+    const c = box();
+    c.addTextDisplayComponents(txt(`## 🧦 걸린 양말 \`${ids.length}개\``));
+    c.addSeparatorComponents(sep());
+    c.addTextDisplayComponents(txt(ids.length
+      ? ids.slice(0, 100).map((u) => `<@${u}>`).join(' ') + (ids.length > 100 ? `\n-# 외 ${ids.length - 100}명` : '')
+      : '-# 아직 아무도 양말을 안 걸었어요.'));
+    return i.reply({ components: [c], flags: V2 | EPH, allowedMentions: { parse: [] } });
   }
-
-  if (sub === '지금공개') {
-    if (data.revealed) return i.reply({ content: '이미 공개했어요. 다시 하려면 `/양말설정 초기화` 후에 하세요.', ...eph });
-    await i.reply({ content: `지금 공개를 시작해요. 참여자 ${Object.keys(data.participants).length}명에게 DM을 보내요.`, ...eph });
+  if (id === 'sock:set:revealask') {
+    if (data.revealed) return i.update(settingsView({ note: '이미 공개했어요. 다시 하려면 먼저 초기화하세요.' }));
+    return i.update(settingsView({ confirm: 'reveal' }));
+  }
+  if (id === 'sock:set:revealyes') {
+    if (data.revealed) return i.update(settingsView({ note: '이미 공개했어요.' }));
+    await i.update(settingsView({ note: `선물 공개를 시작했어요. 참여자 ${Object.keys(data.participants).length}명에게 DM을 보내요.` }));
     reveal(client);
     return;
   }
-
-  if (sub === '초기화') {
+  if (id === 'sock:set:resetask') return i.update(settingsView({ confirm: 'reset' }));
+  if (id === 'sock:set:resetyes') {
     data.participants = {};
     data.revealed = false;
     data.revealing = false;
     data.closed = false;
     save();
     schedulePanelUpdate(client, 0);
-    return i.reply({ content: '참여자와 공개 기록을 초기화했어요. (선물 수량은 그대로라서 필요하면 선물수정으로 바꿔주세요)', ...eph });
+    return i.update(settingsView({ note: '초기화했어요. 선물 수량은 그대로라서 필요하면 수정해주세요.' }));
+  }
+  if (id === 'sock:set:refresh') return i.update(settingsView());
+}
+
+async function handleSettingsSelect(i, client) {
+  if (i.customId === 'sock:set:gift') return i.update(settingsView({ giftId: i.values[0] }));
+
+  if (i.customId === 'sock:set:logch') {
+    data.logChannelId = i.values[0];
+    save();
+    return i.update(settingsView({ note: '결과 로그 채널을 설정했어요.' }));
+  }
+
+  if (i.customId === 'sock:set:panelch') {
+    await i.deferUpdate();
+    try {
+      const ch = await client.channels.fetch(i.values[0]);
+      await postPanel(client, ch);
+      return i.editReply(settingsView({ note: '메인 패널을 올렸어요.' }));
+    } catch (err) {
+      console.error('[양말] 패널 올리기 실패:', err.message);
+      return i.editReply(settingsView({ note: '패널을 못 올렸어요. 봇이 그 채널에 메시지를 보낼 권한이 있는지 확인해주세요.' }));
+    }
   }
 }
 
-function input(id, label, value, style, max) {
-  return new TextInputBuilder().setCustomId(id).setLabel(label).setStyle(style)
-    .setMaxLength(max).setRequired(true).setValue(String(value).slice(0, max));
-}
-function row(c) { return new ActionRowBuilder().addComponents(c); }
-
 async function handleModal(i, client) {
-  if (i.customId === 'sock:modal:panel') {
+  const done = (note) => (i.isFromMessage()
+    ? i.update(settingsView({ note }))
+    : i.reply({ ...settingsView({ note }), flags: V2 | EPH }));
+  const id = i.customId;
+
+  if (id === 'sock:modal:panel') {
     data.text.title = i.fields.getTextInputValue('title');
     data.text.description = i.fields.getTextInputValue('description');
     data.text.button = i.fields.getTextInputValue('button');
-  } else if (i.customId === 'sock:modal:dm') {
+    save();
+    schedulePanelUpdate(client, 0);
+    return done('패널 문구를 저장했어요.');
+  }
+  if (id === 'sock:modal:dm') {
     data.text.hungDm = i.fields.getTextInputValue('hungDm');
     data.text.revealDm = i.fields.getTextInputValue('revealDm');
     data.text.soldOut = i.fields.getTextInputValue('soldOut');
+    save();
+    return done('DM 문구를 저장했어요.');
   }
-  save();
-  schedulePanelUpdate(client, 0);
-  return i.reply({ content: '저장했어요.', ...eph });
+  if (id === 'sock:modal:time') {
+    const d = parseKST(i.fields.getTextInputValue('time'));
+    if (!d) return done('시간 형식이 틀렸어요. 예: 2026-12-25 21:00');
+    data.revealAt = d.toISOString();
+    save();
+    schedulePanelUpdate(client, 0);
+    return done(`선물 공개 시간을 ${kstInput(data.revealAt)}로 바꿨어요.`);
+  }
+  if (id === 'sock:modal:color') {
+    const c = i.fields.getTextInputValue('color').trim();
+    if (!/^#?[0-9a-fA-F]{6}$/.test(c)) return done('색상은 #C0392B 같은 형식으로 넣어주세요.');
+    data.color = (c.startsWith('#') ? c : '#' + c).toUpperCase();
+    save();
+    schedulePanelUpdate(client, 0);
+    return done(`색상을 ${data.color}로 바꿨어요.`);
+  }
+  if (id === 'sock:modal:giftadd') {
+    const g = readGift(i);
+    if (g.error) return done(g.error);
+    data.gifts.push({ id: Date.now(), ...g });
+    save();
+    schedulePanelUpdate(client, 0);
+    return done(`${g.name} 선물을 추가했어요.`);
+  }
+  if (id.startsWith('sock:modal:giftedit:')) {
+    const target = data.gifts.find((x) => String(x.id) === id.split(':').pop());
+    if (!target) return done('그 선물을 찾을 수 없어요.');
+    const g = readGift(i);
+    if (g.error) return done(g.error);
+    Object.assign(target, g);
+    save();
+    schedulePanelUpdate(client, 0);
+    return done(`${g.name} 선물을 수정했어요.`);
+  }
 }
 
 async function handleButton(i, client) {
@@ -447,42 +588,42 @@ async function handleButton(i, client) {
 
   if (i.customId === 'sock:check') {
     const p = data.participants[uid];
-    if (!p) return i.reply({ content: '아직 양말을 안 걸었어요. 🧦 버튼을 눌러 걸어주세요!', ...eph });
+    if (!p) return i.reply({ content: '아직 양말을 안 걸었어요. 🧦 버튼을 눌러 걸어주세요!', flags: EPH });
     if (data.revealed) {
-      const g = p.gift ? `**🎁 ${p.gift.name}**` : '빈 양말이었어요';
-      return i.reply({ content: `산타가 다녀갔어요!\n${g}`, ...eph });
+      return i.reply({ content: `산타가 다녀갔어요!\n${p.gift ? `🎁 **${p.gift.name}**` : '`빈 양말이었어요`'}`, flags: EPH });
     }
-    return i.reply({ content: `🧦 양말이 잘 걸려 있어요.\n산타는 <t:${unix()}:R>에 찾아와요.`, ...eph });
+    return i.reply({ content: `🧦 양말이 잘 걸려 있어요.\n크리스마스까지 \`${leftText()}\` 남았어요.`, flags: EPH });
   }
 
   if (i.customId === 'sock:hang') {
-    if (isOver()) return i.reply({ content: '산타가 이미 다녀갔어요.', ...eph });
-    if (data.closed) return i.reply({ content: '양말 걸기가 마감됐어요.', ...eph });
+    if (isOver()) return i.reply({ content: '산타가 이미 다녀갔어요.', flags: EPH });
+    if (data.closed) return i.reply({ content: '양말 걸기가 마감됐어요.', flags: EPH });
     if (data.participants[uid]) {
-      return i.reply({ content: `이미 양말을 걸었어요.\n산타는 <t:${unix()}:R>에 찾아와요.`, ...eph });
+      return i.reply({ content: `이미 양말을 걸었어요.\n크리스마스까지 \`${leftText()}\` 남았어요.`, flags: EPH });
     }
     data.participants[uid] = { at: Date.now(), gift: null, delivered: false };
     save();
-    await i.reply({ content: '🧦 양말을 걸었어요! DM을 확인해주세요.', ...eph });
+    await i.reply({ content: '🧦 양말을 걸었어요! DM을 확인해주세요.', flags: EPH });
     schedulePanelUpdate(client);
 
+    const c = box();
+    c.addTextDisplayComponents(txt(`## 🧦 양말이 걸렸어요\n${fill(data.text.hungDm, uid)}`));
+    c.addSeparatorComponents(sep());
+    c.addTextDisplayComponents(txt(
+      `**🎄 크리스마스까지** \`${leftText()}\`\n**🎁 선물 공개** \`${kst(data.revealAt)}\``));
+    if (data.guildName) c.addTextDisplayComponents(txt(`-# ${data.guildName}`));
     try {
-      await i.user.send({
-        embeds: [new EmbedBuilder().setColor(data.color).setTitle('🧦 양말이 걸렸어요')
-          .setDescription(fill(data.text.hungDm, uid))
-          .setFooter(data.guildName ? { text: data.guildName } : null)],
-      });
+      await i.user.send({ components: [c], flags: V2 });
     } catch {
       await i.followUp({
-        content: 'DM이 닫혀 있어서 안내를 못 보냈어요.\n선물도 DM으로 오니까 **서버 설정 → 개인정보 → 다이렉트 메시지 허용**을 켜주세요.',
-        ...eph,
+        content: 'DM이 닫혀 있어서 안내를 못 보냈어요.\n선물도 DM으로 오니까 **서버 프로필 → 개인정보 → 다이렉트 메시지 허용**을 켜주세요.',
+        flags: EPH,
       }).catch(() => {});
     }
   }
 }
 
 // ---------- 연결 ----------
-let isAdminFn = () => false;
 let started = false;
 
 function commands() {
@@ -502,9 +643,10 @@ function init(client, opts = {}) {
   if (started) return;
   started = true;
   updatePanel(client);
-  // 30초마다 공개 시간 확인 (재시작돼도 이어서 처리)
+  // 30초마다: 공개 시간 확인 + 남은 시간 바뀌면 패널 갱신 (재시작돼도 이어서 처리)
   setInterval(() => {
-    if (!data.revealed && Date.now() >= new Date(data.revealAt).getTime()) reveal(client);
+    if (!data.revealed && Date.now() >= revealMs()) { reveal(client); return; }
+    if (!data.revealed && !data.revealing && leftText() !== lastLeft) updatePanel(client);
   }, 30 * 1000);
   if (data.revealing && !data.revealed) reveal(client);
 }
@@ -513,13 +655,27 @@ function init(client, opts = {}) {
 async function handle(i) {
   const client = i.client;
   try {
-    if (i.isChatInputCommand() && i.commandName === '양말설정') { await handleCommand(i, client); return true; }
-    if (i.isModalSubmit() && i.customId.startsWith('sock:modal:')) { await handleModal(i, client); return true; }
+    if (i.isChatInputCommand() && i.commandName === '양말설정') {
+      if (!canManage(i)) await i.reply({ content: '관리자만 쓸 수 있어요.', flags: EPH });
+      else await i.reply({ ...settingsView(), flags: V2 | EPH });
+      return true;
+    }
+    if (i.isModalSubmit() && i.customId.startsWith('sock:modal:')) {
+      if (!canManage(i)) await i.reply({ content: '관리자만 쓸 수 있어요.', flags: EPH });
+      else await handleModal(i, client);
+      return true;
+    }
+    if ((i.isButton() || i.isAnySelectMenu()) && i.customId.startsWith('sock:set:')) {
+      if (!canManage(i)) await i.reply({ content: '관리자만 쓸 수 있어요.', flags: EPH });
+      else if (i.isButton()) await handleSettingsButton(i, client);
+      else await handleSettingsSelect(i, client);
+      return true;
+    }
     if (i.isButton() && i.customId.startsWith('sock:')) { await handleButton(i, client); return true; }
   } catch (err) {
     console.error('[양말] 오류:', err);
     if (i.isRepliable() && !i.replied && !i.deferred) {
-      i.reply({ content: '오류가 났어요. 잠시 후 다시 시도해주세요.', ...eph }).catch(() => {});
+      i.reply({ content: '오류가 났어요. 잠시 후 다시 시도해주세요.', flags: EPH }).catch(() => {});
     }
     return true;
   }
