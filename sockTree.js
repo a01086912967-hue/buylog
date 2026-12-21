@@ -5,7 +5,7 @@
 const path = require('path');
 const fs = require('fs');
 const { createCanvas, GlobalFonts } = require('@napi-rs/canvas');
-const { GIFEncoder, quantize, applyPalette } = require('gifenc');
+const { GIFEncoder, quantize } = require('gifenc');
 
 const W = 1200;
 const H = 800;
@@ -803,9 +803,8 @@ function renderHangGif(list, userId, px = 600) {
   const total = IRIS + DROP + SWING + END;
   const startDrop = IRIS - 2;
   const endStart = startDrop + DROP;
-  const frames = [];
-
-  for (let f = 0; f < total; f++) {
+  // 프레임 하나 그리기
+  const renderFrame = (f) => {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.drawImage(backC, 0, 0);
@@ -881,33 +880,67 @@ function renderHangGif(list, userId, px = 600) {
     }
     ctx.restore();
 
-    frames.push(ctx.getImageData(0, 0, px, ph).data);
-  }
+    return ctx.getImageData(0, 0, px, ph).data;
+  };
 
-  // 색은 한 번만 정하고, 바뀐 부분만 저장해요 (용량 ↓)
-  const len = frames[0].length;
+  // 색은 몇 장면만 보고 한 번에 정해요 (픽셀 일부만 써서 빠르게)
   const pick = [4, IRIS + 4, endStart, total - 1];
-  const sample = new Uint8ClampedArray(len * pick.length);
-  pick.forEach((fi, n) => sample.set(frames[Math.min(fi, total - 1)], len * n));
-  const pal = quantize(sample, 255);
+  const step = 3;
+  const one = (px * ph) / step;
+  const sample = new Uint8ClampedArray(Math.ceil(one) * 4 * pick.length + 16);
+  let o = 0;
+  for (const fi of pick) {
+    const d = renderFrame(Math.min(fi, total - 1));
+    for (let k = 0; k < d.length; k += 4 * step) {
+      sample[o++] = d[k]; sample[o++] = d[k + 1]; sample[o++] = d[k + 2]; sample[o++] = 255;
+    }
+  }
+  const pal = quantize(sample.subarray(0, o), 255);
   const palette = pal.slice();
   while (palette.length < 256) palette.push([0, 0, 0]);
   const TRANS = 255;
-  const gif = GIFEncoder();
-  let prev = null;
-  frames.forEach((data, f) => {
-    const index = applyPalette(data, pal);
-    let out = index;
-    if (prev) {
-      out = new Uint8Array(index.length);
-      for (let k = 0; k < index.length; k++) out[k] = index[k] === prev[k] ? TRANS : index[k];
+
+  // 색 → 팔레트 번호 (비슷한 색끼리 묶어서 기억해요)
+  const cache = new Int16Array(1 << 18).fill(-1);
+  const nearest = (r, g, b) => {
+    const key = ((r >> 2) << 12) | ((g >> 2) << 6) | (b >> 2);
+    let v = cache[key];
+    if (v < 0) {
+      let bd = Infinity;
+      for (let i = 0; i < pal.length; i++) {
+        const q = pal[i];
+        const dr = q[0] - r; const dg = q[1] - g; const db = q[2] - b;
+        const dd = dr * dr * 3 + dg * dg * 4 + db * db * 2;
+        if (dd < bd) { bd = dd; v = i; }
+      }
+      cache[key] = v;
     }
+    return v;
+  };
+
+  // 바뀐 픽셀만 저장해요 (빠르고 용량도 작아요)
+  const gif = GIFEncoder();
+  const n = px * ph;
+  let prev32 = null;
+  for (let f = 0; f < total; f++) {
+    const d = new Uint8Array(renderFrame(f)); // 복사해서 빠른 배열로
+    const d32 = new Uint32Array(d.buffer, 0, n);
+    const out = new Uint8Array(n);
+    if (prev32) {
+      for (let k = 0; k < n; k++) {
+        if (d32[k] === prev32[k]) { out[k] = TRANS; continue; }
+        const j = k << 2;
+        out[k] = nearest(d[j], d[j + 1], d[j + 2]);
+      }
+    } else {
+      for (let k = 0; k < n; k++) { const j = k << 2; out[k] = nearest(d[j], d[j + 1], d[j + 2]); }
+    }
+    prev32 = d32;
     gif.writeFrame(out, px, ph, {
       palette, first: f === 0, delay: f === total - 1 ? 5000 : 40, repeat: 0,
-      transparent: !!prev, transparentIndex: TRANS, dispose: 1,
+      transparent: f > 0, transparentIndex: TRANS, dispose: 1,
     });
-    prev = index;
-  });
+  }
   gif.finish();
   return Buffer.from(gif.bytes());
 }

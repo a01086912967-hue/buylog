@@ -12,6 +12,8 @@ const {
   MediaGalleryBuilder, MediaGalleryItemBuilder,
 } = require('discord.js');
 const { renderPage, renderHangGif, pageCount, PER_PAGE } = require('./sockTree');
+const { Worker } = require('worker_threads');
+const os = require('os');
 
 // 저장 위치는 다른 데이터(store.js)와 같은 폴더 (Railway Volume)
 const { DATA_DIR } = require('./store');
@@ -236,27 +238,111 @@ function treeList(extra) {
   if (extra && !data.participants[extra.id]) list.push(extra);
   return list;
 }
-let treeCache = { key: '', buf: null };
-function treeImage() {
-  const list = treeList();
-  const key = list.map((p) => p.id + ':' + p.name).join('|');
-  if (treeCache.key !== key || !treeCache.buf) treeCache = { key, buf: renderPage(list) }; // 마지막(최신) 페이지
-  return treeCache;
+// ---------- 그림 그리는 일꾼 (봇 본체가 멈추지 않게 따로 그려요) ----------
+const POOL_SIZE = Math.max(1, Math.min(2, (os.cpus()?.length || 1) - 1));
+const MAX_GIF_QUEUE = 60; // 이보다 몰리면 GIF 없이 글만 (그래도 양말은 걸려요)
+const pool = [];
+const jobs = [];
+let jobSeq = 0;
+let workerBroken = false;
+
+function spawn(slot) {
+  const w = new Worker(path.join(__dirname, 'sockWorker.js'));
+  const entry = { w, job: null };
+  w.on('message', (m) => {
+    const job = entry.job;
+    entry.job = null;
+    if (job) {
+      clearTimeout(job.timer);
+      if (!m.ok) console.error('[양말] 그림 실패:', m.error);
+      job.resolve(m.ok ? Buffer.from(m.buf) : null);
+    }
+    pump();
+  });
+  w.on('error', (err) => console.error('[양말] 일꾼 오류:', err.message));
+  w.on('exit', () => {
+    if (entry.job) { clearTimeout(entry.job.timer); entry.job.resolve(null); entry.job = null; }
+    pool[slot] = null;
+    setTimeout(() => { try { pool[slot] = spawn(slot); pump(); } catch {} }, 1000);
+  });
+  return entry;
 }
-function panelFiles() {
-  return [{ attachment: treeImage().buf, name: 'sock-tree.jpg' }, ...thumbFiles()];
+
+function ensurePool() {
+  if (pool.length || workerBroken) return;
+  try {
+    for (let k = 0; k < POOL_SIZE; k++) pool[k] = spawn(k);
+  } catch (err) {
+    workerBroken = true; // 일꾼을 못 만들면 그냥 여기서 그려요
+    console.error('[양말] 일꾼 시작 실패, 직접 그려요:', err.message);
+  }
+}
+
+function pump() {
+  for (const entry of pool) {
+    if (!entry || entry.job || !jobs.length) continue;
+    const job = jobs.shift();
+    entry.job = job;
+    job.timer = setTimeout(() => { // 너무 오래 걸리면 포기
+      if (entry.job === job) { entry.job = null; job.resolve(null); entry.w.terminate(); }
+    }, 30000);
+    entry.w.postMessage({ id: job.id, ...job.payload });
+  }
+}
+
+// kind: 'gif' | 'page'
+function draw(payload) {
+  ensurePool();
+  if (workerBroken) {
+    return new Promise((resolve) => setImmediate(() => {
+      try {
+        resolve(payload.kind === 'gif' ? renderHangGif(payload.list, payload.userId) : renderPage(payload.list, payload.page));
+      } catch (err) { console.error('[양말] 그림 실패:', err.message); resolve(null); }
+    }));
+  }
+  if (payload.kind === 'gif' && jobs.filter((j) => j.payload.kind === 'gif').length >= MAX_GIF_QUEUE) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const job = { id: ++jobSeq, payload, resolve };
+    if (payload.kind === 'page') jobs.unshift(job); // 페이지 그림은 빨리 끝나니까 먼저
+    else jobs.push(job);
+    pump();
+  });
+}
+
+const listKey = (list) => list.map((p) => p.id + ':' + p.name).join('|');
+
+// 메인 패널 그림 (최신 페이지)
+let treeCache = { key: '', buf: null, pending: null };
+async function treeImage() {
+  const list = treeList();
+  const key = listKey(list);
+  if (treeCache.key === key && treeCache.buf) return treeCache;
+  if (treeCache.pending && treeCache.pendingKey === key) return treeCache.pending;
+  const pending = draw({ kind: 'page', list, page: pageCount(list.length) - 1 }).then((buf) => {
+    if (buf) treeCache = { key, buf, pending: null };
+    return buf ? treeCache : { key, buf: treeCache.buf };
+  });
+  treeCache.pending = pending;
+  treeCache.pendingKey = key;
+  return pending;
+}
+async function panelFiles() {
+  const { buf } = await treeImage();
+  return [...(buf ? [{ attachment: buf, name: 'sock-tree.jpg' }] : []), ...thumbFiles()];
 }
 
 // 페이지 보기 (누른 사람만 보여요)
 const pageCache = new Map();
-function pageImage(page) {
+async function pageImage(page) {
   const list = treeList();
-  const key = `${page}|${list.map((p) => p.id + ':' + p.name).join('|')}`;
+  const key = `${page}|${listKey(list)}`;
   if (!pageCache.has(key)) {
     if (pageCache.size > 30) pageCache.clear();
-    pageCache.set(key, renderPage(list, page));
+    pageCache.set(key, draw({ kind: 'page', list, page }));
   }
-  return pageCache.get(key);
+  const buf = await pageCache.get(key);
+  if (!buf) pageCache.delete(key);
+  return buf;
 }
 function pageNav(page, pages) {
   return row(
@@ -265,15 +351,18 @@ function pageNav(page, pages) {
     btn(`sock:pg:${page + 1}`, '▶').setDisabled(page >= pages - 1),
   );
 }
-function pageView(page, note) {
+async function pageView(page, note) {
   const pages = pageCount(Object.keys(data.participants).length);
   page = Math.max(0, Math.min(pages - 1, page));
+  const buf = await pageImage(page);
   const c = box();
-  c.addMediaGalleryComponents(new MediaGalleryBuilder()
-    .addItems(new MediaGalleryItemBuilder().setURL('attachment://sock-page.jpg')));
-  if (note) c.addTextDisplayComponents(txt(note));
+  if (buf) {
+    c.addMediaGalleryComponents(new MediaGalleryBuilder()
+      .addItems(new MediaGalleryItemBuilder().setURL('attachment://sock-page.jpg')));
+  }
+  c.addTextDisplayComponents(txt(note || (buf ? `-# ${page + 1} / ${pages} 페이지` : '그림을 불러오지 못했어요. 잠시 후 다시 눌러주세요.')));
   c.addActionRowComponents(pageNav(page, pages));
-  return { components: [c], flags: V2, files: [{ attachment: pageImage(page), name: 'sock-page.jpg' }] };
+  return { components: [c], flags: V2, files: buf ? [{ attachment: buf, name: 'sock-page.jpg' }] : [] };
 }
 
 // ---------- 메인 패널 ----------
@@ -338,13 +427,13 @@ async function updatePanel(client) {
     const ch = await client.channels.fetch(channelId);
     const msg = await ch.messages.fetch(messageId);
     lastLeft = leftText();
-    const { key } = treeImage();
+    const { key } = await treeImage();
     const thumbKey = JSON.stringify(data.thumb);
     if (key === uploadedKey && thumbKey === uploadedThumb) {
       // 그림이 그대로면 글자만 바꿔요 (사진은 다시 안 올림)
       await msg.edit({ components: [panelContainer()], flags: V2 });
     } else {
-      await msg.edit({ components: [panelContainer()], flags: V2, files: panelFiles(), attachments: [] });
+      await msg.edit({ components: [panelContainer()], flags: V2, files: await panelFiles(), attachments: [] });
       uploadedKey = key;
       uploadedThumb = thumbKey;
     }
@@ -363,8 +452,8 @@ async function postPanel(client, channel) {
     } catch {}
   }
   rememberGuild(channel.guild);
-  const msg = await channel.send({ components: [panelContainer()], flags: V2, files: panelFiles() });
-  uploadedKey = treeImage().key;
+  const msg = await channel.send({ components: [panelContainer()], flags: V2, files: await panelFiles() });
+  uploadedKey = (await treeImage()).key;
   uploadedThumb = JSON.stringify(data.thumb);
   data.panel = { channelId: channel.id, messageId: msg.id };
   save();
@@ -633,17 +722,7 @@ async function saveUploadedThumb(att, client) {
 
 // ---------- 양말 거는 GIF ----------
 // 한 번에 하나씩 만들어요 (동시에 많이 누르면 봇이 멈추지 않게)
-let gifQueue = Promise.resolve();
-let gifWaiting = 0;
-function makeHangGif(list, uid) {
-  if (gifWaiting >= 15) return Promise.resolve(null); // 너무 몰리면 GIF 없이 글만
-  gifWaiting++;
-  const job = gifQueue.then(() => new Promise((resolve) => setImmediate(() => {
-    try { resolve(renderHangGif(list, uid)); } catch (err) { console.error('[양말] GIF 실패:', err.message); resolve(null); }
-  })));
-  gifQueue = job.then(() => {}, () => {});
-  return job.finally(() => { gifWaiting--; });
-}
+const makeHangGif = (list, uid) => draw({ kind: 'gif', list, userId: uid });
 
 function hangReply(uid, gif) {
   const c = box();
@@ -748,7 +827,8 @@ async function handleSettingsButton(i, client) {
     return i.reply({ components: [c], flags: V2 | EPH, allowedMentions: { parse: [] } });
   }
   if (id === 'sock:set:preview') {
-    await i.reply({ components: [panelContainer(true)], flags: V2 | EPH, files: panelFiles() });
+    await i.deferReply({ flags: EPH });
+    await i.editReply({ components: [panelContainer(true)], flags: V2, files: await panelFiles() });
     // 양말 걸기 버튼을 눌렀을 때 화면도 같이 보여줘요 (내 양말을 하나 더 건 것처럼)
     const name = i.member?.displayName || i.user.globalName || i.user.username;
     const gif = await makeHangGif(treeList({ id: i.user.id, name }), i.user.id);
@@ -921,8 +1001,12 @@ async function handleButton(i, client) {
     const page = Number(i.customId.split(':')[2]);
     if (!Number.isInteger(page)) return i.deferUpdate();
     const fromEphemeral = i.message?.flags?.has(MessageFlags.Ephemeral);
-    if (fromEphemeral) return i.update({ ...pageView(page), attachments: [] });
-    return i.reply({ ...pageView(page), flags: V2 | EPH });
+    if (fromEphemeral) {
+      await i.deferUpdate();
+      return i.editReply({ ...(await pageView(page)), attachments: [] });
+    }
+    await i.deferReply({ flags: EPH });
+    return i.editReply(await pageView(page));
   }
 
   if (i.customId === 'sock:check') {
@@ -933,7 +1017,8 @@ async function handleButton(i, client) {
     else note = fill(data.replies.waiting, uid);
     const idx = treeList().findIndex((x) => x.id === uid);
     const page = Math.floor(Math.max(0, idx) / PER_PAGE);
-    return i.reply({ ...pageView(page, note), flags: V2 | EPH });
+    await i.deferReply({ flags: EPH });
+    return i.editReply(await pageView(page, note));
   }
 
   if (i.customId === 'sock:hang') {
