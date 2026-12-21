@@ -9,7 +9,9 @@ const {
   ModalBuilder, TextInputBuilder, TextInputStyle, ChannelType, MessageFlags,
   ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SeparatorSpacingSize,
   StringSelectMenuBuilder, ChannelSelectMenuBuilder, SectionBuilder, ThumbnailBuilder, parseEmoji,
+  MediaGalleryBuilder, MediaGalleryItemBuilder,
 } = require('discord.js');
+const { renderSockGif } = require('./sockGif');
 
 // 저장 위치는 다른 데이터(store.js)와 같은 폴더 (Railway Volume)
 const { DATA_DIR } = require('./store');
@@ -559,6 +561,34 @@ async function saveUploadedThumb(att, client) {
   }
 }
 
+// ---------- 양말 거는 GIF ----------
+// 한 번에 하나씩 만들어요 (동시에 많이 누르면 봇이 멈추지 않게)
+let gifQueue = Promise.resolve();
+let gifWaiting = 0;
+let genericGif = null;
+function makeSockGif(name) {
+  if (gifWaiting >= 15) { // 너무 몰리면 이름 없는 기본 GIF
+    if (!genericGif) genericGif = renderSockGif('', '양말이 트리에 걸렸어요!');
+    return Promise.resolve(genericGif);
+  }
+  gifWaiting++;
+  const job = gifQueue.then(() => new Promise((resolve) => setImmediate(() => {
+    try { resolve(renderSockGif(name)); } catch (err) { console.error('[양말] GIF 실패:', err.message); resolve(null); }
+  })));
+  gifQueue = job.then(() => {}, () => {});
+  return job.finally(() => { gifWaiting--; });
+}
+
+function hangReply(uid, gif) {
+  const c = box();
+  if (gif) {
+    c.addMediaGalleryComponents(new MediaGalleryBuilder()
+      .addItems(new MediaGalleryItemBuilder().setURL('attachment://sock.gif')));
+  }
+  c.addTextDisplayComponents(txt(fill(data.replies.hung, uid)));
+  return { components: [c], flags: V2, files: gif ? [{ attachment: gif, name: 'sock.gif' }] : [] };
+}
+
 // ---------- 처리 ----------
 let isAdminFn = () => false;
 const canManage = (i) => !!(i.memberPermissions?.has(PermissionFlagsBits.ManageGuild) || isAdminFn(i.member));
@@ -652,7 +682,11 @@ async function handleSettingsButton(i, client) {
     return i.reply({ components: [c], flags: V2 | EPH, allowedMentions: { parse: [] } });
   }
   if (id === 'sock:set:preview') {
-    return i.reply({ components: [panelContainer(true)], flags: V2 | EPH, files: thumbFiles() });
+    await i.reply({ components: [panelContainer(true)], flags: V2 | EPH, files: thumbFiles() });
+    // 양말 걸기 버튼을 눌렀을 때 화면도 같이 보여줘요
+    const gif = await makeSockGif(i.member?.displayName || i.user.globalName || i.user.username);
+    const r = hangReply(i.user.id, gif);
+    return i.followUp({ ...r, flags: V2 | EPH });
   }
   if (id === 'sock:set:testhung' || id === 'sock:set:testwin' || id === 'sock:set:testlose') {
     let c;
@@ -833,8 +867,14 @@ async function handleButton(i, client) {
     }
     data.participants[uid] = { at: Date.now(), gift: null, delivered: false };
     save();
-    await i.reply({ content: fill(data.replies.hung, uid), flags: EPH });
+    await i.deferReply({ flags: EPH });
     schedulePanelUpdate(client);
+    const name = i.member?.displayName || i.user.globalName || i.user.username;
+    const gif = await makeSockGif(name);
+    await i.editReply(hangReply(uid, gif)).catch(async (err) => {
+      console.error('[양말] GIF 답장 실패:', err.message);
+      await i.editReply({ content: fill(data.replies.hung, uid) }).catch(() => {});
+    });
 
     const c = hungDmContainer(uid);
     try {
