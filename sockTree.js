@@ -708,15 +708,23 @@ function pageItems(list, page) {
 }
 
 function drawPageBadge(ctx, page, pages, total) {
-  const text = `${page + 1} / ${pages}   ·   양말 ${total}개`;
+  // Jua 글꼴에 가운뎃점(·)이 없어서 점은 직접 그려요
+  const left = `${page + 1} / ${pages}`;
+  const right = `양말 ${total}개`;
   ctx.font = `30px ${FONT}`;
-  const w = ctx.measureText(text).width + 48;
+  const lw = ctx.measureText(left).width;
+  const rw = ctx.measureText(right).width;
+  const gap = 36;
+  const w = lw + rw + gap + 48;
+  const x0 = CX - w / 2;
   ctx.fillStyle = 'rgba(60,35,20,0.78)';
-  ctx.beginPath(); ctx.roundRect(CX - w / 2, H - 66, w, 46, 23); ctx.fill();
+  ctx.beginPath(); ctx.roundRect(x0, H - 66, w, 46, 23); ctx.fill();
   ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
+  ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, CX, H - 42);
+  ctx.fillText(left, x0 + 24, H - 42);
+  ctx.beginPath(); ctx.arc(x0 + 24 + lw + gap / 2, H - 43, 3.5, 0, Math.PI * 2); ctx.fill();
+  ctx.fillText(right, x0 + 24 + lw + gap, H - 42);
 }
 
 // 메인 패널 · 페이지 보기 (JPG)
