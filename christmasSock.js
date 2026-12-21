@@ -377,7 +377,7 @@ function panelContainer(preview = false) {
   let left;
   if (data.revealed) left = '`산타가 다녀갔어요`';
   else if (data.revealing) left = '`산타가 선물을 나눠주는 중`';
-  else left = `\`${leftText()}\``;
+  else left = `\`${leftText()}\`\n-# <t:${Math.floor(revealMs() / 1000)}:R>`; // 아래 작은 글씨는 디스코드가 실시간으로 바꿔요
 
   c.addTextDisplayComponents(txt([
     `**${data.labels.left}**\n${left}`,
