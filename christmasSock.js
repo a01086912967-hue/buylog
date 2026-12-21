@@ -11,7 +11,7 @@ const {
   StringSelectMenuBuilder, ChannelSelectMenuBuilder, SectionBuilder, ThumbnailBuilder, parseEmoji,
   MediaGalleryBuilder, MediaGalleryItemBuilder,
 } = require('discord.js');
-const { renderSockGif } = require('./sockGif');
+const { renderTreePng, renderHangGif } = require('./sockTree');
 
 // 저장 위치는 다른 데이터(store.js)와 같은 폴더 (Railway Volume)
 const { DATA_DIR } = require('./store');
@@ -227,11 +227,33 @@ function withEmoji(b, text) {
   return b;
 }
 
+// ---------- 트리 그림 ----------
+// 참가 순서대로 [{ id, name }]
+function treeList(extra) {
+  const list = Object.entries(data.participants)
+    .sort((a, b) => (a[1].at || 0) - (b[1].at || 0))
+    .map(([id, p]) => ({ id, name: p.name || '' }));
+  if (extra && !data.participants[extra.id]) list.push(extra);
+  return list;
+}
+let treeCache = { key: '', buf: null };
+function treeImage() {
+  const list = treeList();
+  const key = list.map((p) => p.id + ':' + p.name).join('|');
+  if (treeCache.key !== key || !treeCache.buf) treeCache = { key, buf: renderTreePng(list) };
+  return treeCache;
+}
+function panelFiles() {
+  return [{ attachment: treeImage().buf, name: 'sock-tree.png' }, ...thumbFiles()];
+}
+
 // ---------- 메인 패널 ----------
 function panelContainer(preview = false) {
   const count = Object.keys(data.participants).length;
   const c = box();
   addHead(c, `# ${data.text.title}\n${data.text.description}`);
+  c.addMediaGalleryComponents(new MediaGalleryBuilder()
+    .addItems(new MediaGalleryItemBuilder().setURL('attachment://sock-tree.png')));
   c.addSeparatorComponents(sep());
 
   let left;
@@ -272,6 +294,8 @@ function schedulePanelUpdate(client, delay = 3000) {
   }, delay);
 }
 
+let uploadedKey = null;
+let uploadedThumb = null;
 async function updatePanel(client) {
   const { channelId, messageId } = data.panel;
   if (!channelId || !messageId) return;
@@ -279,7 +303,16 @@ async function updatePanel(client) {
     const ch = await client.channels.fetch(channelId);
     const msg = await ch.messages.fetch(messageId);
     lastLeft = leftText();
-    await msg.edit({ components: [panelContainer()], flags: V2, files: thumbFiles(), attachments: [] });
+    const { key } = treeImage();
+    const thumbKey = JSON.stringify(data.thumb);
+    if (key === uploadedKey && thumbKey === uploadedThumb) {
+      // 그림이 그대로면 글자만 바꿔요 (사진은 다시 안 올림)
+      await msg.edit({ components: [panelContainer()], flags: V2 });
+    } else {
+      await msg.edit({ components: [panelContainer()], flags: V2, files: panelFiles(), attachments: [] });
+      uploadedKey = key;
+      uploadedThumb = thumbKey;
+    }
   } catch (err) {
     console.error('[양말] 패널 수정 실패:', err.message);
   }
@@ -295,7 +328,9 @@ async function postPanel(client, channel) {
     } catch {}
   }
   rememberGuild(channel.guild);
-  const msg = await channel.send({ components: [panelContainer()], flags: V2, files: thumbFiles() });
+  const msg = await channel.send({ components: [panelContainer()], flags: V2, files: panelFiles() });
+  uploadedKey = treeImage().key;
+  uploadedThumb = JSON.stringify(data.thumb);
   data.panel = { channelId: channel.id, messageId: msg.id };
   save();
 }
@@ -565,15 +600,11 @@ async function saveUploadedThumb(att, client) {
 // 한 번에 하나씩 만들어요 (동시에 많이 누르면 봇이 멈추지 않게)
 let gifQueue = Promise.resolve();
 let gifWaiting = 0;
-let genericGif = null;
-function makeSockGif(name) {
-  if (gifWaiting >= 15) { // 너무 몰리면 이름 없는 기본 GIF
-    if (!genericGif) genericGif = renderSockGif('', '양말이 트리에 걸렸어요!');
-    return Promise.resolve(genericGif);
-  }
+function makeHangGif(list, uid) {
+  if (gifWaiting >= 15) return Promise.resolve(null); // 너무 몰리면 GIF 없이 글만
   gifWaiting++;
   const job = gifQueue.then(() => new Promise((resolve) => setImmediate(() => {
-    try { resolve(renderSockGif(name)); } catch (err) { console.error('[양말] GIF 실패:', err.message); resolve(null); }
+    try { resolve(renderHangGif(list, uid)); } catch (err) { console.error('[양말] GIF 실패:', err.message); resolve(null); }
   })));
   gifQueue = job.then(() => {}, () => {});
   return job.finally(() => { gifWaiting--; });
@@ -682,9 +713,10 @@ async function handleSettingsButton(i, client) {
     return i.reply({ components: [c], flags: V2 | EPH, allowedMentions: { parse: [] } });
   }
   if (id === 'sock:set:preview') {
-    await i.reply({ components: [panelContainer(true)], flags: V2 | EPH, files: thumbFiles() });
-    // 양말 걸기 버튼을 눌렀을 때 화면도 같이 보여줘요
-    const gif = await makeSockGif(i.member?.displayName || i.user.globalName || i.user.username);
+    await i.reply({ components: [panelContainer(true)], flags: V2 | EPH, files: panelFiles() });
+    // 양말 걸기 버튼을 눌렀을 때 화면도 같이 보여줘요 (내 양말을 하나 더 건 것처럼)
+    const name = i.member?.displayName || i.user.globalName || i.user.username;
+    const gif = await makeHangGif(treeList({ id: i.user.id, name }), i.user.id);
     const r = hangReply(i.user.id, gif);
     return i.followUp({ ...r, flags: V2 | EPH });
   }
@@ -865,12 +897,12 @@ async function handleButton(i, client) {
     if (data.participants[uid]) {
       return i.reply({ content: fill(data.replies.already, uid), flags: EPH });
     }
-    data.participants[uid] = { at: Date.now(), gift: null, delivered: false };
+    const name = i.member?.displayName || i.user.globalName || i.user.username;
+    data.participants[uid] = { at: Date.now(), name, gift: null, delivered: false };
     save();
     await i.deferReply({ flags: EPH });
-    schedulePanelUpdate(client);
-    const name = i.member?.displayName || i.user.globalName || i.user.username;
-    const gif = await makeSockGif(name);
+    schedulePanelUpdate(client, 5000);
+    const gif = await makeHangGif(treeList(), uid);
     await i.editReply(hangReply(uid, gif)).catch(async (err) => {
       console.error('[양말] GIF 답장 실패:', err.message);
       await i.editReply({ content: fill(data.replies.hung, uid) }).catch(() => {});
