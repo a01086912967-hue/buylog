@@ -11,7 +11,7 @@ const {
   StringSelectMenuBuilder, ChannelSelectMenuBuilder, SectionBuilder, ThumbnailBuilder, parseEmoji,
   MediaGalleryBuilder, MediaGalleryItemBuilder,
 } = require('discord.js');
-const { renderTreePng, renderHangGif } = require('./sockTree');
+const { renderPage, renderHangGif, pageCount, PER_PAGE } = require('./sockTree');
 
 // 저장 위치는 다른 데이터(store.js)와 같은 폴더 (Railway Volume)
 const { DATA_DIR } = require('./store');
@@ -240,11 +240,40 @@ let treeCache = { key: '', buf: null };
 function treeImage() {
   const list = treeList();
   const key = list.map((p) => p.id + ':' + p.name).join('|');
-  if (treeCache.key !== key || !treeCache.buf) treeCache = { key, buf: renderTreePng(list) };
+  if (treeCache.key !== key || !treeCache.buf) treeCache = { key, buf: renderPage(list) }; // 마지막(최신) 페이지
   return treeCache;
 }
 function panelFiles() {
-  return [{ attachment: treeImage().buf, name: 'sock-tree.png' }, ...thumbFiles()];
+  return [{ attachment: treeImage().buf, name: 'sock-tree.jpg' }, ...thumbFiles()];
+}
+
+// 페이지 보기 (누른 사람만 보여요)
+const pageCache = new Map();
+function pageImage(page) {
+  const list = treeList();
+  const key = `${page}|${list.map((p) => p.id + ':' + p.name).join('|')}`;
+  if (!pageCache.has(key)) {
+    if (pageCache.size > 30) pageCache.clear();
+    pageCache.set(key, renderPage(list, page));
+  }
+  return pageCache.get(key);
+}
+function pageNav(page, pages) {
+  return row(
+    btn(`sock:pg:${page - 1}`, '◀').setDisabled(page <= 0),
+    btn('sock:pg:x', `${page + 1} / ${pages}`).setDisabled(true),
+    btn(`sock:pg:${page + 1}`, '▶').setDisabled(page >= pages - 1),
+  );
+}
+function pageView(page, note) {
+  const pages = pageCount(Object.keys(data.participants).length);
+  page = Math.max(0, Math.min(pages - 1, page));
+  const c = box();
+  c.addMediaGalleryComponents(new MediaGalleryBuilder()
+    .addItems(new MediaGalleryItemBuilder().setURL('attachment://sock-page.jpg')));
+  if (note) c.addTextDisplayComponents(txt(note));
+  c.addActionRowComponents(pageNav(page, pages));
+  return { components: [c], flags: V2, files: [{ attachment: pageImage(page), name: 'sock-page.jpg' }] };
 }
 
 // ---------- 메인 패널 ----------
@@ -253,7 +282,7 @@ function panelContainer(preview = false) {
   const c = box();
   addHead(c, `# ${data.text.title}\n${data.text.description}`);
   c.addMediaGalleryComponents(new MediaGalleryBuilder()
-    .addItems(new MediaGalleryItemBuilder().setURL('attachment://sock-tree.png')));
+    .addItems(new MediaGalleryItemBuilder().setURL('attachment://sock-tree.jpg')));
   c.addSeparatorComponents(sep());
 
   let left;
@@ -279,6 +308,12 @@ function panelContainer(preview = false) {
   c.addActionRowComponents(row(
     withEmoji(btn('sock:hang', data.text.button, ButtonStyle.Danger), data.labels.buttonEmoji).setDisabled(off),
     btn('sock:check', '내 양말 보기').setDisabled(preview),
+  ));
+  // 페이지 넘기기 (패널은 항상 최신 페이지)
+  const pages = pageCount(count);
+  c.addActionRowComponents(row(
+    btn(`sock:pg:${pages - 2}`, '◀ 이전 양말').setDisabled(preview || pages <= 1),
+    btn('sock:pg:x', `${pages} / ${pages} 페이지`).setDisabled(true),
   ));
   if (data.guildName) c.addTextDisplayComponents(txt(`-# ${data.guildName}`));
   return c;
@@ -882,13 +917,23 @@ async function handleModal(i, client) {
 async function handleButton(i, client) {
   const uid = i.user.id;
 
+  if (i.customId.startsWith('sock:pg:')) {
+    const page = Number(i.customId.split(':')[2]);
+    if (!Number.isInteger(page)) return i.deferUpdate();
+    const fromEphemeral = i.message?.flags?.has(MessageFlags.Ephemeral);
+    if (fromEphemeral) return i.update({ ...pageView(page), attachments: [] });
+    return i.reply({ ...pageView(page), flags: V2 | EPH });
+  }
+
   if (i.customId === 'sock:check') {
     const p = data.participants[uid];
     if (!p) return i.reply({ content: fill(data.replies.none, uid), flags: EPH });
-    if (data.revealed) {
-      return i.reply({ content: p.gift ? `🎁 당첨! **${p.gift.name}**` : '이번엔 미당첨이에요. 참여해줘서 고마워요!', flags: EPH });
-    }
-    return i.reply({ content: fill(data.replies.waiting, uid), flags: EPH });
+    let note;
+    if (data.revealed) note = p.gift ? `🎁 당첨! **${p.gift.name}**` : '이번엔 미당첨이에요. 참여해줘서 고마워요!';
+    else note = fill(data.replies.waiting, uid);
+    const idx = treeList().findIndex((x) => x.id === uid);
+    const page = Math.floor(Math.max(0, idx) / PER_PAGE);
+    return i.reply({ ...pageView(page, note), flags: V2 | EPH });
   }
 
   if (i.customId === 'sock:hang') {
