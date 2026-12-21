@@ -8,7 +8,7 @@ const {
   SlashCommandBuilder, PermissionFlagsBits, ActionRowBuilder, ButtonBuilder, ButtonStyle,
   ModalBuilder, TextInputBuilder, TextInputStyle, ChannelType, MessageFlags,
   ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SeparatorSpacingSize,
-  StringSelectMenuBuilder, ChannelSelectMenuBuilder,
+  StringSelectMenuBuilder, ChannelSelectMenuBuilder, SectionBuilder, ThumbnailBuilder, parseEmoji,
 } = require('discord.js');
 
 // 저장 위치는 다른 데이터(store.js)와 같은 폴더 (Railway Volume)
@@ -28,8 +28,29 @@ const DEFAULT = {
   logChannelId: null,
   color: '#C0392B',
   showGifts: true,
+  thumb: { mode: 'guild', url: '', file: '' }, // 오른쪽 위 사진: none / guild(서버 아이콘) / url / file(업로드)
+  guildIcon: '',
+  labels: {
+    left: '🎄 크리스마스까지',
+    reveal: '🎁 선물 공개',
+    count: '🧦 걸린 양말',
+    gifts: '산타가 준비한 선물',
+    buttonEmoji: '🧦',
+  },
+  dmTitles: {
+    hung: '🧦 양말이 걸렸어요',
+    win: '🎁 양말 속 선물이 도착했어요',
+    lose: '🧦 산타가 다녀갔어요',
+    giftEmoji: '🎁',
+  },
+  replies: {
+    hung: '🧦 양말을 걸었어요! DM을 확인해주세요.',
+    already: '이미 양말을 걸었어요.\n크리스마스까지 `{left}` 남았어요.',
+    waiting: '🧦 양말이 잘 걸려 있어요.\n크리스마스까지 `{left}` 남았어요.',
+    none: '아직 양말을 안 걸었어요. 🧦 버튼을 눌러 걸어주세요!',
+  },
   text: {
-    title: '크리스마스 양말 걸기',
+    title: '🎄 크리스마스 양말 걸기',
     description: '트리 옆에 양말을 걸어두면 크리스마스 밤에 산타가 선물을 넣어줘요.\n아래 버튼을 눌러 양말을 걸어주세요.',
     button: '양말 걸기',
     hungDm: '{user}님의 양말이 트리에 걸렸어요.\n산타는 `{time}`에 찾아와요.\n선물을 받으려면 DM을 꼭 열어두세요.',
@@ -52,7 +73,12 @@ function load() {
       ...DEFAULT, ...raw,
       panel: { ...DEFAULT.panel, ...(raw.panel || {}) },
       text: { ...DEFAULT.text, ...(raw.text || {}) },
+      thumb: { ...DEFAULT.thumb, ...(raw.thumb || {}) },
+      labels: { ...DEFAULT.labels, ...(raw.labels || {}) },
+      dmTitles: { ...DEFAULT.dmTitles, ...(raw.dmTitles || {}) },
+      replies: { ...DEFAULT.replies, ...(raw.replies || {}) },
     };
+    if (d.text.title === '크리스마스 양말 걸기') d.text.title = DEFAULT.text.title;
     if (d.text.soldOut === OLD_SOLDOUT) d.text.soldOut = DEFAULT.text.soldOut;
     // 예전 형식(확률/수량) → 당첨 인원
     for (const g of d.gifts) {
@@ -164,11 +190,46 @@ const btn = (id, label, style = ButtonStyle.Secondary) =>
   new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
 const row = (...c) => new ActionRowBuilder().addComponents(...c);
 
+// 오른쪽 위 사진
+function thumbUrl() {
+  const t = data.thumb;
+  if (t.mode === 'guild') return data.guildIcon || null;
+  if (t.mode === 'url') return t.url || null;
+  if (t.mode === 'file' && t.file && fs.existsSync(path.join(DATA_DIR, t.file))) return `attachment://${t.file}`;
+  return null;
+}
+function thumbFiles() {
+  const u = thumbUrl();
+  if (!u || !u.startsWith('attachment://')) return [];
+  return [{ attachment: path.join(DATA_DIR, data.thumb.file), name: data.thumb.file }];
+}
+// 사진이 있으면 글 오른쪽에 붙여요
+function addHead(c, content) {
+  const u = thumbUrl();
+  if (u) {
+    c.addSectionComponents(new SectionBuilder()
+      .addTextDisplayComponents(txt(content))
+      .setThumbnailAccessory(new ThumbnailBuilder().setURL(u)));
+  } else {
+    c.addTextDisplayComponents(txt(content));
+  }
+}
+function rememberGuild(guild) {
+  if (!guild) return;
+  data.guildName = guild.name;
+  data.guildIcon = guild.iconURL({ extension: 'png', size: 256 }) || '';
+}
+function withEmoji(b, text) {
+  const e = text && parseEmoji(text.trim());
+  if (e && (e.id || e.name)) b.setEmoji(e.id ? { id: e.id, name: e.name, animated: e.animated } : { name: e.name });
+  return b;
+}
+
 // ---------- 메인 패널 ----------
 function panelContainer(preview = false) {
   const count = Object.keys(data.participants).length;
   const c = box();
-  c.addTextDisplayComponents(txt(`# 🎄 ${data.text.title}\n${data.text.description}`));
+  addHead(c, `# ${data.text.title}\n${data.text.description}`);
   c.addSeparatorComponents(sep());
 
   let left;
@@ -177,22 +238,22 @@ function panelContainer(preview = false) {
   else left = `\`${leftText()}\``;
 
   c.addTextDisplayComponents(txt([
-    `**🎄 크리스마스까지**\n${left}`,
-    `**🎁 선물 공개**\n\`${kst(data.revealAt)}\``,
-    `**🧦 걸린 양말**\n\`${count}개\``,
+    `**${data.labels.left}**\n${left}`,
+    `**${data.labels.reveal}**\n\`${kst(data.revealAt)}\``,
+    `**${data.labels.count}**\n\`${count}개\``,
   ].join('\n\n')));
 
   if (data.showGifts && data.gifts.length) {
     c.addSeparatorComponents(sep());
     c.addTextDisplayComponents(txt(
-      `**산타가 준비한 선물** \`총 ${totalWinners()}명\`\n${data.gifts.map((g) => `- ${g.name} \`${g.count}명\``).join('\n')}`.slice(0, 1500)));
+      `**${data.labels.gifts}** \`총 ${totalWinners()}명\`\n${data.gifts.map((g) => `- ${g.name} \`${g.count}명\``).join('\n')}`.slice(0, 1500)));
   }
   if (data.closed && !data.revealed) c.addTextDisplayComponents(txt('-# 양말 걸기가 마감됐어요.'));
 
   c.addSeparatorComponents(sep());
   const off = preview || isOver() || data.closed;
   c.addActionRowComponents(row(
-    btn('sock:hang', data.text.button, ButtonStyle.Danger).setEmoji('🧦').setDisabled(off),
+    withEmoji(btn('sock:hang', data.text.button, ButtonStyle.Danger), data.labels.buttonEmoji).setDisabled(off),
     btn('sock:check', '내 양말 보기').setDisabled(preview),
   ));
   if (data.guildName) c.addTextDisplayComponents(txt(`-# ${data.guildName}`));
@@ -216,7 +277,7 @@ async function updatePanel(client) {
     const ch = await client.channels.fetch(channelId);
     const msg = await ch.messages.fetch(messageId);
     lastLeft = leftText();
-    await msg.edit({ components: [panelContainer()], flags: V2 });
+    await msg.edit({ components: [panelContainer()], flags: V2, files: thumbFiles(), attachments: [] });
   } catch (err) {
     console.error('[양말] 패널 수정 실패:', err.message);
   }
@@ -231,8 +292,8 @@ async function postPanel(client, channel) {
       await msg.delete();
     } catch {}
   }
-  data.guildName = channel.guild?.name || data.guildName;
-  const msg = await channel.send({ components: [panelContainer()], flags: V2 });
+  rememberGuild(channel.guild);
+  const msg = await channel.send({ components: [panelContainer()], flags: V2, files: thumbFiles() });
   data.panel = { channelId: channel.id, messageId: msg.id };
   save();
 }
@@ -240,10 +301,10 @@ async function postPanel(client, channel) {
 // ---------- DM 메시지 ----------
 function hungDmContainer(uid) {
   const c = box();
-  c.addTextDisplayComponents(txt(`## 🧦 양말이 걸렸어요\n${fill(data.text.hungDm, uid)}`));
+  addHead(c, `## ${data.dmTitles.hung}\n${fill(data.text.hungDm, uid)}`);
   c.addSeparatorComponents(sep());
   c.addTextDisplayComponents(txt(
-    `**🎄 크리스마스까지** \`${leftText()}\`\n**🎁 선물 공개** \`${kst(data.revealAt)}\``));
+    `**${data.labels.left}** \`${leftText()}\`\n**${data.labels.reveal}** \`${kst(data.revealAt)}\``));
   if (data.guildName) c.addTextDisplayComponents(txt(`-# ${data.guildName}`));
   return c;
 }
@@ -251,11 +312,11 @@ function hungDmContainer(uid) {
 function resultDmContainer(uid, gift) {
   const c = box();
   if (gift) {
-    c.addTextDisplayComponents(txt(`## 🎁 양말 속 선물이 도착했어요\n${fill(data.text.revealDm, uid)}`));
+    addHead(c, `## ${data.dmTitles.win}\n${fill(data.text.revealDm, uid)}`);
     c.addSeparatorComponents(sep());
-    c.addTextDisplayComponents(txt(`### 🎁 ${gift.name}${gift.desc ? `\n${gift.desc}` : ''}`));
+    c.addTextDisplayComponents(txt(`### ${data.dmTitles.giftEmoji ? data.dmTitles.giftEmoji + ' ' : ''}${gift.name}${gift.desc ? `\n${gift.desc}` : ''}`));
   } else {
-    c.addTextDisplayComponents(txt(`## 🧦 산타가 다녀갔어요\n${fill(data.text.soldOut, uid)}`));
+    addHead(c, `## ${data.dmTitles.lose}\n${fill(data.text.soldOut, uid)}`);
   }
   if (data.guildName) c.addTextDisplayComponents(txt(`-# ${data.guildName}`));
   return c;
@@ -278,7 +339,7 @@ async function reveal(client) {
       const c = resultDmContainer(uid, p.gift);
       try {
         const user = await client.users.fetch(uid);
-        await user.send({ components: [c], flags: V2 });
+        await user.send({ components: [c], flags: V2, files: thumbFiles() });
         p.dmFailed = false;
       } catch {
         p.dmFailed = true;
@@ -339,7 +400,8 @@ const commandData = new SlashCommandBuilder()
   .setName('양말설정')
   .setDescription('크리스마스 양말 걸기 설정 패널 열기')
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
-  .setDMPermission(false);
+  .setDMPermission(false)
+  .addAttachmentOption((o) => o.setName('사진').setDescription('패널·DM 오른쪽 위에 넣을 사진 (선택)'));
 
 function settingsContainer(state = {}) {
   const count = Object.keys(data.participants).length;
@@ -353,6 +415,7 @@ function settingsContainer(state = {}) {
     `**메인 패널** ${data.panel.channelId ? `<#${data.panel.channelId}>` : '`아직 안 올림`'}`,
     `**결과 로그 채널** ${data.logChannelId ? `<#${data.logChannelId}>` : '`없음`'}`,
     `**색상** \`${data.color}\` · **패널에 선물 표시** \`${data.showGifts ? '켜짐' : '꺼짐'}\``,
+    `**오른쪽 위 사진** \`${THUMB_NAMES[data.thumb.mode] || '없음'}\``,
   ].join('\n')));
   c.addSeparatorComponents(sep());
 
@@ -369,12 +432,24 @@ function settingsContainer(state = {}) {
     btn('sock:set:dmtext', 'DM 문구'),
     btn('sock:set:time', '공개 시간'),
     btn('sock:set:color', '색상'),
+    btn('sock:set:labels', '항목·이모지'),
   ));
   c.addActionRowComponents(row(
     btn('sock:set:giftadd', '선물 추가', ButtonStyle.Success),
     btn('sock:set:showgifts', data.showGifts ? '선물 표시 끄기' : '선물 표시 켜기'),
     btn('sock:set:close', data.closed ? '다시 열기' : '마감하기'),
     btn('sock:set:people', '참여자 보기'),
+    btn('sock:set:dmtitles', 'DM 제목'),
+  ));
+  const thumbOpts = [
+    { label: '사진 없음', value: 'none' },
+    { label: '서버 아이콘', value: 'guild' },
+    { label: '이미지 링크 직접 입력', value: 'url', description: data.thumb.url ? data.thumb.url.slice(0, 100) : 'https:// 로 시작하는 이미지 주소' },
+  ];
+  if (data.thumb.file) thumbOpts.push({ label: '업로드한 사진', value: 'file', description: '/양말설정 사진: 으로 올린 사진' });
+  c.addActionRowComponents(row(
+    new StringSelectMenuBuilder().setCustomId('sock:set:thumb').setPlaceholder('오른쪽 위 사진 선택')
+      .addOptions(thumbOpts.map((o) => ({ ...o, default: o.value === data.thumb.mode }))),
   ));
   c.addActionRowComponents(row(
     new ChannelSelectMenuBuilder().setCustomId('sock:set:panelch')
@@ -400,6 +475,7 @@ function settingsContainer(state = {}) {
     btn('sock:set:testhung', '양말 건 DM 테스트'),
     btn('sock:set:testwin', '당첨 DM 테스트'),
     btn('sock:set:testlose', '미당첨 DM 테스트'),
+    btn('sock:set:replies', '버튼 문구'),
   ));
 
   // 선물 선택했을 때
@@ -431,6 +507,7 @@ function settingsContainer(state = {}) {
   return c;
 }
 
+const THUMB_NAMES = { none: '없음', guild: '서버 아이콘', url: '이미지 링크', file: '업로드한 사진' };
 const settingsView = (state) => ({ components: [settingsContainer(state)], flags: V2 });
 
 // ---------- 모달 ----------
@@ -456,6 +533,30 @@ function readGift(i) {
   if (!name) return { error: '선물 이름을 넣어주세요.' };
   if (!Number.isInteger(count) || count < 1) return { error: '당첨 인원은 1 이상의 숫자로 넣어주세요.' };
   return { name, count, desc };
+}
+
+// /양말설정 사진: 으로 올린 사진을 봇 저장소에 보관 (디스코드 링크는 시간이 지나면 만료돼서)
+async function saveUploadedThumb(att, client) {
+  const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }[att.contentType];
+  if (!ext) return '사진은 png, jpg, gif, webp만 쓸 수 있어요.';
+  if (att.size > 8 * 1024 * 1024) return '사진은 8MB 이하로 올려주세요.';
+  try {
+    const res = await fetch(att.url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (data.thumb.file) fs.rmSync(path.join(DATA_DIR, data.thumb.file), { force: true });
+    const name = `sock-thumb.${ext}`;
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(path.join(DATA_DIR, name), buf);
+    data.thumb.file = name;
+    data.thumb.mode = 'file';
+    save();
+    schedulePanelUpdate(client, 0);
+    return '사진을 올렸어요. 오른쪽 위 사진이 업로드한 사진으로 바뀌었어요.';
+  } catch (err) {
+    console.error('[양말] 사진 저장 실패:', err.message);
+    return '사진을 저장하지 못했어요. 다시 올려주세요.';
+  }
 }
 
 // ---------- 처리 ----------
@@ -487,6 +588,31 @@ async function handleSettingsButton(i, client) {
   if (id === 'sock:set:color') {
     return i.showModal(new ModalBuilder().setCustomId('sock:modal:color').setTitle('색상').addComponents(
       input('color', '예: #C0392B', data.color, TextInputStyle.Short, 7),
+    ));
+  }
+  if (id === 'sock:set:labels') {
+    return i.showModal(new ModalBuilder().setCustomId('sock:modal:labels').setTitle('패널 항목 이름·이모지').addComponents(
+      input('left', '남은 시간 항목', data.labels.left, TextInputStyle.Short, 60),
+      input('reveal', '선물 공개 항목', data.labels.reveal, TextInputStyle.Short, 60),
+      input('count', '걸린 양말 항목', data.labels.count, TextInputStyle.Short, 60),
+      input('gifts', '선물 목록 항목', data.labels.gifts, TextInputStyle.Short, 60),
+      input('buttonEmoji', '버튼 이모지 (비우면 없음, 서버 이모지 <:이름:ID>)', data.labels.buttonEmoji, TextInputStyle.Short, 80, false),
+    ));
+  }
+  if (id === 'sock:set:dmtitles') {
+    return i.showModal(new ModalBuilder().setCustomId('sock:modal:dmtitles').setTitle('DM 제목').addComponents(
+      input('hung', '양말 걸었을 때 DM 제목', data.dmTitles.hung, TextInputStyle.Short, 100),
+      input('win', '당첨 DM 제목', data.dmTitles.win, TextInputStyle.Short, 100),
+      input('lose', '미당첨 DM 제목', data.dmTitles.lose, TextInputStyle.Short, 100),
+      input('giftEmoji', '당첨 DM 선물 이름 앞 이모지 (비우면 없음)', data.dmTitles.giftEmoji, TextInputStyle.Short, 80, false),
+    ));
+  }
+  if (id === 'sock:set:replies') {
+    return i.showModal(new ModalBuilder().setCustomId('sock:modal:replies').setTitle('버튼 누르면 나오는 문구 ({left})').addComponents(
+      input('hung', '양말 걸었을 때', data.replies.hung, TextInputStyle.Paragraph, 500),
+      input('already', '이미 걸었는데 또 눌렀을 때', data.replies.already, TextInputStyle.Paragraph, 500),
+      input('waiting', '[내 양말 보기] - 걸어둔 상태', data.replies.waiting, TextInputStyle.Paragraph, 500),
+      input('none', '[내 양말 보기] - 아직 안 건 상태', data.replies.none, TextInputStyle.Paragraph, 500),
     ));
   }
   if (id === 'sock:set:giftadd') return i.showModal(giftModal('sock:modal:giftadd'));
@@ -526,7 +652,7 @@ async function handleSettingsButton(i, client) {
     return i.reply({ components: [c], flags: V2 | EPH, allowedMentions: { parse: [] } });
   }
   if (id === 'sock:set:preview') {
-    return i.reply({ components: [panelContainer(true)], flags: V2 | EPH });
+    return i.reply({ components: [panelContainer(true)], flags: V2 | EPH, files: thumbFiles() });
   }
   if (id === 'sock:set:testhung' || id === 'sock:set:testwin' || id === 'sock:set:testlose') {
     let c;
@@ -538,7 +664,7 @@ async function handleSettingsButton(i, client) {
       label = `당첨 DM (${g.name})`;
     } else { c = resultDmContainer(i.user.id, false); label = '미당첨 DM'; }
     try {
-      await i.user.send({ components: [c], flags: V2 });
+      await i.user.send({ components: [c], flags: V2, files: thumbFiles() });
       return i.update(settingsView({ note: `${i.user.username}님 DM으로 ${label} 테스트를 보냈어요.` }));
     } catch {
       return i.update(settingsView({ note: `${i.user.username}님 DM이 닫혀 있어서 테스트를 못 보냈어요.` }));
@@ -569,6 +695,20 @@ async function handleSettingsButton(i, client) {
 
 async function handleSettingsSelect(i, client) {
   if (i.customId === 'sock:set:gift') return i.update(settingsView({ giftId: i.values[0] }));
+
+  if (i.customId === 'sock:set:thumb') {
+    const v = i.values[0];
+    if (v === 'url') {
+      return i.showModal(new ModalBuilder().setCustomId('sock:modal:thumburl').setTitle('오른쪽 위 사진 링크').addComponents(
+        input('url', 'https:// 로 시작하는 이미지 주소', data.thumb.url, TextInputStyle.Short, 1000),
+      ));
+    }
+    data.thumb.mode = v;
+    rememberGuild(i.guild);
+    save();
+    schedulePanelUpdate(client, 0);
+    return i.update(settingsView({ note: `오른쪽 위 사진을 ${THUMB_NAMES[v]}(으)로 바꿨어요.` }));
+  }
 
   if (i.customId === 'sock:set:logch') {
     data.logChannelId = i.values[0];
@@ -626,6 +766,33 @@ async function handleModal(i, client) {
     schedulePanelUpdate(client, 0);
     return done(`색상을 ${data.color}로 바꿨어요.`);
   }
+  if (id === 'sock:modal:labels') {
+    for (const k of ['left', 'reveal', 'count', 'gifts', 'buttonEmoji']) data.labels[k] = i.fields.getTextInputValue(k).trim();
+    const e = data.labels.buttonEmoji;
+    if (e && !parseEmoji(e)) data.labels.buttonEmoji = '';
+    save();
+    schedulePanelUpdate(client, 0);
+    return done(e && !data.labels.buttonEmoji ? '항목은 저장했는데 버튼 이모지를 못 읽어서 비웠어요.' : '항목 이름과 이모지를 저장했어요.');
+  }
+  if (id === 'sock:modal:dmtitles') {
+    for (const k of ['hung', 'win', 'lose', 'giftEmoji']) data.dmTitles[k] = i.fields.getTextInputValue(k).trim();
+    save();
+    return done('DM 제목을 저장했어요.');
+  }
+  if (id === 'sock:modal:replies') {
+    for (const k of ['hung', 'already', 'waiting', 'none']) data.replies[k] = i.fields.getTextInputValue(k).trim();
+    save();
+    return done('버튼 문구를 저장했어요.');
+  }
+  if (id === 'sock:modal:thumburl') {
+    const u = i.fields.getTextInputValue('url').trim();
+    if (!/^https?:\/\/\S+$/i.test(u)) return done('https:// 로 시작하는 이미지 주소를 넣어주세요.');
+    data.thumb.url = u;
+    data.thumb.mode = 'url';
+    save();
+    schedulePanelUpdate(client, 0);
+    return done('오른쪽 위 사진을 이미지 링크로 바꿨어요.');
+  }
   if (id === 'sock:modal:giftadd') {
     const g = readGift(i);
     if (g.error) return done(g.error);
@@ -651,27 +818,27 @@ async function handleButton(i, client) {
 
   if (i.customId === 'sock:check') {
     const p = data.participants[uid];
-    if (!p) return i.reply({ content: '아직 양말을 안 걸었어요. 🧦 버튼을 눌러 걸어주세요!', flags: EPH });
+    if (!p) return i.reply({ content: fill(data.replies.none, uid), flags: EPH });
     if (data.revealed) {
       return i.reply({ content: p.gift ? `🎁 당첨! **${p.gift.name}**` : '이번엔 미당첨이에요. 참여해줘서 고마워요!', flags: EPH });
     }
-    return i.reply({ content: `🧦 양말이 잘 걸려 있어요.\n크리스마스까지 \`${leftText()}\` 남았어요.`, flags: EPH });
+    return i.reply({ content: fill(data.replies.waiting, uid), flags: EPH });
   }
 
   if (i.customId === 'sock:hang') {
     if (isOver()) return i.reply({ content: '산타가 이미 다녀갔어요.', flags: EPH });
     if (data.closed) return i.reply({ content: '양말 걸기가 마감됐어요.', flags: EPH });
     if (data.participants[uid]) {
-      return i.reply({ content: `이미 양말을 걸었어요.\n크리스마스까지 \`${leftText()}\` 남았어요.`, flags: EPH });
+      return i.reply({ content: fill(data.replies.already, uid), flags: EPH });
     }
     data.participants[uid] = { at: Date.now(), gift: null, delivered: false };
     save();
-    await i.reply({ content: '🧦 양말을 걸었어요! DM을 확인해주세요.', flags: EPH });
+    await i.reply({ content: fill(data.replies.hung, uid), flags: EPH });
     schedulePanelUpdate(client);
 
     const c = hungDmContainer(uid);
     try {
-      await i.user.send({ components: [c], flags: V2 });
+      await i.user.send({ components: [c], flags: V2, files: thumbFiles() });
     } catch {
       await i.followUp({
         content: 'DM이 닫혀 있어서 안내를 못 보냈어요.\n선물도 DM으로 오니까 **서버 프로필 → 개인정보 → 다이렉트 메시지 허용**을 켜주세요.',
@@ -714,8 +881,13 @@ async function handle(i) {
   const client = i.client;
   try {
     if (i.isChatInputCommand() && i.commandName === '양말설정') {
-      if (!canManage(i)) await i.reply({ content: '관리자만 쓸 수 있어요.', flags: EPH });
-      else await i.reply(settingsView());
+      if (!canManage(i)) { await i.reply({ content: '관리자만 쓸 수 있어요.', flags: EPH }); return true; }
+      rememberGuild(i.guild);
+      const att = i.options.getAttachment('사진');
+      if (!att) { save(); await i.reply(settingsView()); return true; }
+      await i.deferReply();
+      const note = await saveUploadedThumb(att, client);
+      await i.editReply(settingsView({ note }));
       return true;
     }
     if (i.isModalSubmit() && i.customId.startsWith('sock:modal:')) {
