@@ -24,8 +24,9 @@ function ensureFont() {
 
 // ---------- 이름 가리기 (soddu → so**u) ----------
 function maskName(name) {
-  const c = [...String(name || '').replace(/\s+/g, '')];
-  if (!c.length) return '***';
+  // 글꼴에 없는 글자(이모지 · 특수문자 · 다른 나라 글자)는 빼요
+  let c = [...String(name || '').replace(/[^\p{Script=Hangul}A-Za-z0-9_.\-]/gu, '')];
+  if (!c.length) c = [...'익명'];
   if (c.length <= 2) return c[0] + '*';
   if (c.length === 3) return c[0] + '*' + c[2];
   if (c.length === 4) return c[0] + c[1] + '*' + c[3];
