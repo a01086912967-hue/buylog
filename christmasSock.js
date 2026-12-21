@@ -34,23 +34,32 @@ const DEFAULT = {
     button: '양말 걸기',
     hungDm: '{user}님의 양말이 트리에 걸렸어요.\n산타는 `{time}`에 찾아와요.\n선물을 받으려면 DM을 꼭 열어두세요.',
     revealDm: '메리 크리스마스, {user}님!\n산타가 양말에 선물을 넣어두고 갔어요.',
-    soldOut: '산타가 준비한 선물이 모두 나가서 이번엔 빈 양말이에요.\n내년에 다시 찾아올게요.',
+    soldOut: '아쉽게도 이번엔 산타가 양말을 그냥 지나갔어요.\n참여해줘서 고마워요, 메리 크리스마스!',
   },
-  gifts: [],        // { id, name, desc, weight, stock }  stock: -1 = 무제한
+  gifts: [],        // { id, name, desc, count }  count = 당첨 인원
   participants: {}, // userId: { at, gift, delivered, dmFailed }
 };
 
 // ---------- 저장 ----------
+const OLD_SOLDOUT = '산타가 준비한 선물이 모두 나가서 이번엔 빈 양말이에요.\n내년에 다시 찾아올게요.';
+
 let data = load();
 
 function load() {
   try {
     const raw = JSON.parse(fs.readFileSync(FILE, 'utf8'));
-    return {
+    const d = {
       ...DEFAULT, ...raw,
       panel: { ...DEFAULT.panel, ...(raw.panel || {}) },
       text: { ...DEFAULT.text, ...(raw.text || {}) },
     };
+    if (d.text.soldOut === OLD_SOLDOUT) d.text.soldOut = DEFAULT.text.soldOut;
+    // 예전 형식(확률/수량) → 당첨 인원
+    for (const g of d.gifts) {
+      if (!Number.isInteger(g.count)) g.count = g.stock > 0 ? g.stock : 1;
+      delete g.weight; delete g.stock;
+    }
+    return d;
   } catch {
     return JSON.parse(JSON.stringify(DEFAULT));
   }
@@ -114,27 +123,36 @@ function fill(text, userId) {
     .replaceAll('{left}', leftText());
 }
 
-// ---------- 선물 ----------
-function giftPct(g) {
-  const total = data.gifts.filter((x) => x.weight > 0).reduce((s, x) => s + x.weight, 0);
-  return total && g.weight > 0 ? ((g.weight / total) * 100).toFixed(1) : '0';
-}
-function stockText(g) {
-  return g.stock === -1 ? '무제한' : `${g.stock}개 남음`;
-}
-function pickGift() {
-  const pool = data.gifts.filter((g) => g.weight > 0 && g.stock !== 0);
-  const total = pool.reduce((s, g) => s + g.weight, 0);
-  if (!total) return null;
-  let r = Math.random() * total;
-  for (const g of pool) {
-    r -= g.weight;
-    if (r < 0) {
-      if (g.stock > 0) g.stock -= 1;
-      return { name: g.name, desc: g.desc || '' };
-    }
+// ---------- 선물 (당첨 인원만큼 참여자 중에서 추첨) ----------
+const totalWinners = () => data.gifts.reduce((n, g) => n + g.count, 0);
+
+function shuffle(arr) {
+  const crypto = require('crypto');
+  for (let k = arr.length - 1; k > 0; k--) {
+    const j = crypto.randomInt(k + 1);
+    [arr[k], arr[j]] = [arr[j], arr[k]];
   }
-  return null;
+  return arr;
+}
+
+// 아직 결과가 없는 참여자 전원을 한 번에 추첨 (결과는 바로 저장 → 재시작돼도 그대로)
+function drawAll() {
+  const ids = Object.keys(data.participants);
+  if (ids.every((id) => data.participants[id].gift !== null && data.participants[id].gift !== undefined)) return;
+  const taken = {};
+  for (const id of ids) {
+    const g = data.participants[id].gift;
+    if (g) taken[g.name] = (taken[g.name] || 0) + 1;
+  }
+  const slots = [];
+  for (const g of data.gifts) {
+    const left = g.count - (taken[g.name] || 0);
+    for (let k = 0; k < left; k++) slots.push({ name: g.name, desc: g.desc || '' });
+  }
+  const todo = shuffle(ids.filter((id) => data.participants[id].gift === null || data.participants[id].gift === undefined));
+  shuffle(slots);
+  todo.forEach((id, idx) => { data.participants[id].gift = slots[idx] || false; }); // false = 미당첨
+  save();
 }
 
 // ---------- V2 도우미 ----------
@@ -167,7 +185,7 @@ function panelContainer() {
   if (data.showGifts && data.gifts.length) {
     c.addSeparatorComponents(sep());
     c.addTextDisplayComponents(txt(
-      `**산타가 준비한 선물**\n${data.gifts.map((g) => `- ${g.name}`).join('\n')}`.slice(0, 1500)));
+      `**산타가 준비한 선물** \`총 ${totalWinners()}명\`\n${data.gifts.map((g) => `- ${g.name} \`${g.count}명\``).join('\n')}`.slice(0, 1500)));
   }
   if (data.closed && !data.revealed) c.addTextDisplayComponents(txt('-# 양말 걸기가 마감됐어요.'));
 
@@ -228,20 +246,19 @@ async function reveal(client) {
     data.revealing = true;
     save();
     await updatePanel(client);
+    drawAll();
 
     const results = [];
     for (const [uid, p] of Object.entries(data.participants)) {
       if (p.delivered) { results.push([uid, p]); continue; }
-      if (p.gift === null || p.gift === undefined) {
-        p.gift = pickGift() || false; // false = 선물 없음
-        save();
-      }
       const c = box();
-      c.addTextDisplayComponents(txt(`## 🎁 양말 속 선물이 도착했어요\n${fill(data.text.revealDm, uid)}`));
-      c.addSeparatorComponents(sep());
-      c.addTextDisplayComponents(txt(p.gift
-        ? `### 🎁 ${p.gift.name}${p.gift.desc ? `\n${p.gift.desc}` : ''}`
-        : fill(data.text.soldOut, uid)));
+      if (p.gift) {
+        c.addTextDisplayComponents(txt(`## 🎁 양말 속 선물이 도착했어요\n${fill(data.text.revealDm, uid)}`));
+        c.addSeparatorComponents(sep());
+        c.addTextDisplayComponents(txt(`### 🎁 ${p.gift.name}${p.gift.desc ? `\n${p.gift.desc}` : ''}`));
+      } else {
+        c.addTextDisplayComponents(txt(`## 🧦 산타가 다녀갔어요\n${fill(data.text.soldOut, uid)}`));
+      }
       if (data.guildName) c.addTextDisplayComponents(txt(`-# ${data.guildName}`));
       try {
         const user = await client.users.fetch(uid);
@@ -270,9 +287,16 @@ async function sendLog(client, results) {
   if (!data.logChannelId) return;
   try {
     const ch = await client.channels.fetch(data.logChannelId);
-    const lines = results.map(([uid, p]) =>
-      `<@${uid}> → ${p.gift ? `**${p.gift.name}**` : '`선물 없음`'}${p.dmFailed ? ' `DM 실패`' : ''}`);
-    if (!lines.length) lines.push('참여자가 없었어요.');
+    const fail = (p) => (p.dmFailed ? ' `DM 실패`' : '');
+    const lines = [];
+    for (const g of data.gifts) {
+      const win = results.filter(([, p]) => p.gift && p.gift.name === g.name);
+      lines.push(`**🎁 ${g.name}** \`${win.length}명\``);
+      for (const [uid, p] of win) lines.push(`<@${uid}>${fail(p)}`);
+      lines.push('');
+    }
+    const lose = results.filter(([, p]) => !p.gift).length;
+    lines.push(`미당첨 \`${lose}명\``);
     const chunks = [];
     let chunk = '';
     for (const l of lines) {
@@ -284,7 +308,7 @@ async function sendLog(client, results) {
       const c = box();
       c.addTextDisplayComponents(txt(
         `## 🎄 양말 선물 결과${chunks.length > 1 ? ` (${i + 1}/${chunks.length})` : ''}\n` +
-        `참여 \`${results.length}명\` · DM 실패 \`${results.filter(([, p]) => p.dmFailed).length}명\``));
+        `참여 \`${results.length}명\` · 당첨 \`${results.filter(([, p]) => p.gift).length}명\` · DM 실패 \`${results.filter(([, p]) => p.dmFailed).length}명\``));
       c.addSeparatorComponents(sep());
       c.addTextDisplayComponents(txt(chunks[i]));
       await ch.send({ components: [c], flags: V2, allowedMentions: { parse: [] } });
@@ -317,10 +341,11 @@ function settingsContainer(state = {}) {
   c.addSeparatorComponents(sep());
 
   const giftText = data.gifts.length
-    ? data.gifts.map((g, i) =>
-      `**${i + 1}. ${g.name}** · 확률 \`${giftPct(g)}%\` · \`${stockText(g)}\``).join('\n')
+    ? data.gifts.map((g, i) => `**${i + 1}. ${g.name}** · 당첨 \`${g.count}명\``).join('\n')
     : '-# 아직 선물이 없어요. [선물 추가]로 넣어주세요.';
-  c.addTextDisplayComponents(txt(`### 🎁 선물 \`${data.gifts.length}개\`\n${giftText}`.slice(0, 1800)));
+  c.addTextDisplayComponents(txt((
+    `### 🎁 선물 · 총 당첨 \`${totalWinners()}명\` / 참여 \`${count}명\`\n${giftText}` +
+    (data.gifts.length ? '\n-# 참여자 중에서 당첨 인원만큼 랜덤으로 뽑아요. 나머지는 미당첨 DM을 받아요.' : '')).slice(0, 1800)));
   c.addSeparatorComponents(sep());
 
   c.addActionRowComponents(row(
@@ -348,7 +373,7 @@ function settingsContainer(state = {}) {
       new StringSelectMenuBuilder().setCustomId('sock:set:gift').setPlaceholder('수정하거나 삭제할 선물 선택')
         .addOptions(data.gifts.slice(0, 25).map((g, i) => ({
           label: `${i + 1}. ${g.name}`.slice(0, 100),
-          description: `확률 ${giftPct(g)}% · ${stockText(g)}`.slice(0, 100),
+          description: `당첨 ${g.count}명`,
           value: String(g.id),
         }))),
     ));
@@ -367,7 +392,7 @@ function settingsContainer(state = {}) {
   } else if (state.confirm) {
     c.addSeparatorComponents(sep());
     c.addTextDisplayComponents(txt(state.confirm === 'reveal'
-      ? `**지금 바로 선물을 공개할까요?**\n참여자 \`${count}명\`에게 선물 DM이 가요. 되돌릴 수 없어요.`
+      ? `**지금 바로 추첨하고 공개할까요?**\n참여자 \`${count}명\` 중 \`${Math.min(count, totalWinners())}명\`이 당첨되고, 전원에게 결과 DM이 가요. 되돌릴 수 없어요.`
       : '**참여자와 공개 기록을 초기화할까요?**\n걸린 양말이 전부 사라져요. 선물 설정은 그대로예요.'));
     c.addActionRowComponents(row(
       btn(state.confirm === 'reveal' ? 'sock:set:revealyes' : 'sock:set:resetyes', '확인', ButtonStyle.Danger),
@@ -395,23 +420,19 @@ function input(id, label, value, style, max, required = true) {
 
 function giftModal(id, g) {
   return new ModalBuilder().setCustomId(id).setTitle(g ? '선물 수정' : '선물 추가').addComponents(
-    input('name', '선물 이름', g?.name, TextInputStyle.Short, 80),
-    input('weight', '확률 비중 (숫자가 클수록 잘 나와요, 0 = 안 나옴)', g ? g.weight : '1', TextInputStyle.Short, 6),
-    input('stock', '수량 (비우면 무제한)', g && g.stock !== -1 ? g.stock : '', TextInputStyle.Short, 6, false),
-    input('desc', '설명 (받는 방법 등, DM에 같이 나와요)', g?.desc, TextInputStyle.Paragraph, 500, false),
+    input('name', '선물 이름 (예: 1,000 로벅스)', g?.name, TextInputStyle.Short, 80),
+    input('count', '당첨 인원 (이 선물을 받을 사람 수)', g ? g.count : '1', TextInputStyle.Short, 5),
+    input('desc', '설명 (받는 방법 등, 당첨 DM에 같이 나와요)', g?.desc, TextInputStyle.Paragraph, 500, false),
   );
 }
 
 function readGift(i) {
   const name = i.fields.getTextInputValue('name').trim();
-  const weight = Number(i.fields.getTextInputValue('weight').trim());
-  const stockRaw = i.fields.getTextInputValue('stock').trim();
-  const stock = stockRaw === '' ? -1 : Number(stockRaw);
+  const count = Number(i.fields.getTextInputValue('count').trim());
   const desc = i.fields.getTextInputValue('desc').trim();
   if (!name) return { error: '선물 이름을 넣어주세요.' };
-  if (!Number.isInteger(weight) || weight < 0) return { error: '확률 비중은 0 이상의 숫자로 넣어주세요.' };
-  if (!Number.isInteger(stock) || stock < -1) return { error: '수량은 숫자로 넣거나 비워주세요.' };
-  return { name, weight, stock, desc };
+  if (!Number.isInteger(count) || count < 1) return { error: '당첨 인원은 1 이상의 숫자로 넣어주세요.' };
+  return { name, count, desc };
 }
 
 // ---------- 처리 ----------
@@ -431,8 +452,8 @@ async function handleSettingsButton(i, client) {
   if (id === 'sock:set:dmtext') {
     return i.showModal(new ModalBuilder().setCustomId('sock:modal:dm').setTitle('DM 문구 ({user} {time} {left})').addComponents(
       input('hungDm', '양말 걸었을 때 DM', data.text.hungDm, TextInputStyle.Paragraph, 2000),
-      input('revealDm', '선물 공개 DM', data.text.revealDm, TextInputStyle.Paragraph, 2000),
-      input('soldOut', '선물이 다 떨어졌을 때 DM', data.text.soldOut, TextInputStyle.Paragraph, 1000),
+      input('revealDm', '당첨됐을 때 DM', data.text.revealDm, TextInputStyle.Paragraph, 2000),
+      input('soldOut', '당첨 안 됐을 때 DM', data.text.soldOut, TextInputStyle.Paragraph, 1000),
     ));
   }
   if (id === 'sock:set:time') {
@@ -499,7 +520,7 @@ async function handleSettingsButton(i, client) {
     data.closed = false;
     save();
     schedulePanelUpdate(client, 0);
-    return i.update(settingsView({ note: '초기화했어요. 선물 수량은 그대로라서 필요하면 수정해주세요.' }));
+    return i.update(settingsView({ note: '초기화했어요. 선물 설정은 그대로예요.' }));
   }
   if (id === 'sock:set:refresh') return i.update(settingsView());
 }
@@ -590,7 +611,7 @@ async function handleButton(i, client) {
     const p = data.participants[uid];
     if (!p) return i.reply({ content: '아직 양말을 안 걸었어요. 🧦 버튼을 눌러 걸어주세요!', flags: EPH });
     if (data.revealed) {
-      return i.reply({ content: `산타가 다녀갔어요!\n${p.gift ? `🎁 **${p.gift.name}**` : '`빈 양말이었어요`'}`, flags: EPH });
+      return i.reply({ content: p.gift ? `🎁 당첨! **${p.gift.name}**` : '이번엔 미당첨이에요. 참여해줘서 고마워요!', flags: EPH });
     }
     return i.reply({ content: `🧦 양말이 잘 걸려 있어요.\n크리스마스까지 \`${leftText()}\` 남았어요.`, flags: EPH });
   }
