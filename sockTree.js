@@ -851,7 +851,7 @@ function renderHangGif(list, userId, px = 600) {
       }
       const bt = Math.min(1, (f - endStart) / 10);
       const by = H + 10 - 108 * easeOutBack(bt);
-      const text = `${meName}님의 양말이 걸렸어요!`;
+      const text = `"${meName}" 님의 양말이 걸렸어요!`;
       ctx.font = `44px ${FONT}`;
       const w = Math.min(1000, ctx.measureText(text).width + 80);
       ctx.fillStyle = '#e2463f';
