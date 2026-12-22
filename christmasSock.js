@@ -131,10 +131,18 @@ function parseKST(input) {
   const d = new Date(`${m[1]}-${p(m[2])}-${p(m[3])}T${p(m[4])}:${m[5]}:00+09:00`);
   return isNaN(d) ? null : d;
 }
-// 3일 4시간 12분
-function leftText() {
-  const ms = revealMs() - Date.now();
-  if (ms <= 0) return '곧 도착';
+// 크리스마스 = 공개 연도의 12월 25일 00:00 (한국시간)
+function christmasMs() {
+  const y = kstParts(data.revealAt).y;
+  return Date.UTC(y, 11, 24, 15, 0, 0); // 12/25 00:00 KST = 12/24 15:00 UTC
+}
+const isChristmas = () => Date.now() >= christmasMs();
+const unixOf = (ms) => Math.floor(ms / 1000);
+
+// 3일 4시간 12분 (기본: 크리스마스까지)
+function leftText(target = christmasMs()) {
+  const ms = target - Date.now();
+  if (ms <= 0) return target === christmasMs() ? '메리 크리스마스!' : '곧 도착';
   const m = Math.ceil(ms / 60000);
   const d = Math.floor(m / 1440);
   const h = Math.floor((m % 1440) / 60);
@@ -151,7 +159,7 @@ function fill(text, userId) {
     .replaceAll('{user}', `<@${userId}>`)
     .replaceAll('{time}', kst(data.revealAt))
     .replaceAll('{left}', leftText())
-    .replaceAll('{live}', `<t:${Math.floor(revealMs() / 1000)}:R>`);
+    .replaceAll('{live}', `<t:${unixOf(christmasMs())}:R>`);
 }
 
 // ---------- 선물 (당첨 인원만큼 참여자 중에서 추첨) ----------
@@ -378,7 +386,8 @@ function panelContainer(preview = false) {
   let left;
   if (data.revealed) left = '`산타가 다녀갔어요`';
   else if (data.revealing) left = '`산타가 선물을 나눠주는 중`';
-  else left = `\`${leftText()}\`\n-# <t:${Math.floor(revealMs() / 1000)}:R>`; // 아래 작은 글씨는 디스코드가 실시간으로 바꿔요
+  else if (!isChristmas()) left = `\`${leftText()}\`\n-# <t:${unixOf(christmasMs())}:R>`; // 아래 작은 글씨는 디스코드가 실시간으로 바꿔요
+  else left = `\`메리 크리스마스!\`\n-# 선물 공개 <t:${unixOf(revealMs())}:R>`;
 
   c.addTextDisplayComponents(txt([
     `**${data.labels.left}**\n${left}`,
@@ -466,7 +475,9 @@ function hungDmContainer(uid) {
   addHead(c, `## ${data.dmTitles.hung}\n${fill(data.text.hungDm, uid)}`);
   c.addSeparatorComponents(sep());
   c.addTextDisplayComponents(txt(
-    `**${data.labels.left}** \`${leftText()}\` <t:${Math.floor(revealMs() / 1000)}:R>\n**${data.labels.reveal}** \`${kst(data.revealAt)}\``));
+    (isChristmas()
+      ? `**${data.labels.reveal}** \`${kst(data.revealAt)}\` <t:${unixOf(revealMs())}:R>`
+      : `**${data.labels.left}** \`${leftText()}\` <t:${unixOf(christmasMs())}:R>\n**${data.labels.reveal}** \`${kst(data.revealAt)}\``)));
   if (data.guildName) c.addTextDisplayComponents(txt(`-# ${data.guildName}`));
   return c;
 }
@@ -573,7 +584,7 @@ function settingsContainer(state = {}) {
   c.addTextDisplayComponents(txt(`## 🧦 양말 걸기 설정${state.note ? `\n> ${state.note}` : ''}`));
   c.addTextDisplayComponents(txt([
     `**상태** \`${status}\` · **걸린 양말** \`${count}개\``,
-    `**선물 공개** \`${kstInput(data.revealAt)}\`${data.revealed ? '' : ` · \`${leftText()} 남음\``}`,
+    `**선물 공개** \`${kstInput(data.revealAt)}\`${data.revealed ? '' : ` · \`${leftText(revealMs())} 남음\``}`,
     `**메인 패널** ${data.panel.channelId ? `<#${data.panel.channelId}>` : '`아직 안 올림`'}`,
     `**결과 로그 채널** ${data.logChannelId ? `<#${data.logChannelId}>` : '`없음`'}`,
     `**색상** \`${data.color}\` · **패널에 선물 표시** \`${data.showGifts ? '켜짐' : '꺼짐'}\``,
