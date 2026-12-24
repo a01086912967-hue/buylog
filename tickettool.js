@@ -5,7 +5,7 @@
 // 3) 판매자가 티켓에서 $가격 / $로벅스 를 쓰면 수량·금액이 자동으로 채워져요.
 // 4) [정보 수정] : 판매자/구매자는 선택 메뉴로 바로 변경, 상품·수량·금액은 버튼으로 수정
 //    [지급완료]  : /지급완료 명령어와 똑같이 구매로그 전송 (빈 칸이 있으면 빈 칸만 묻는 창이 떠요)
-//    [추가 구매] : 같은 티켓에서 또 구매할 때 새 패널 생성 (구매자·판매자·로블록스 아이디 유지)
+//    [추가 구매] : 같은 티켓에서 또 구매할 때 새 패널 생성 + 구매 종류·질문 다시 (구매자·판매자·로블록스 아이디 유지)
 // 패널 정보는 data.json 에 저장되므로 Railway 재배포 후에도 그대로 이어져요.
 
 const {
@@ -908,13 +908,17 @@ async function handleInteraction(interaction) {
     }
     const channel = interaction.channel;
 
-    // 추가 구매 (같은 티켓에서 또 구매) → 바로 새 패널 (수량·금액은 $가격 이나 지급완료 때 입력)
+    // 추가 구매 (같은 티켓에서 또 구매) → 새 패널 + 처음처럼 구매 종류 · 질문을 다시 해요
+    // (구매자 · 판매자 · 로블록스 아이디는 그대로라서 아이디는 다시 묻지 않아요)
     if (action === 'ttlog_more') {
         await interaction.deferUpdate();
-        await sendPanel(channel, {
-            channelId: channel.id, buyerId: d.buyerId, sellerId: d.sellerId, kind: d.kind,
-            item: d.kind === 'robux' ? '로벅스' : '', count: '', price: '', roblox: d.roblox, asked: true
-        });
+        const nd = {
+            channelId: channel.id, buyerId: d.buyerId, sellerId: d.sellerId,
+            kind: d.kindFixed ? d.kind : '', kindFixed: !!d.kindFixed,
+            item: d.kindFixed && d.kind === 'robux' ? '로벅스' : '', count: '', price: '', roblox: d.roblox, asked: false
+        };
+        const msg = await sendPanel(channel, nd);
+        if (nd.buyerId) await startQuestions(channel, msg.id, nd);
         return true;
     }
 

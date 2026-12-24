@@ -307,8 +307,26 @@ async function renderExample(info, amount) {
 async function handle(interaction, { canUse }) {
     // 버튼 (누구나)
     if (interaction.isButton() && interaction.customId.startsWith('dep:')) {
-        const [, kind, sellerId, amt] = interaction.customId.split(':');
+        const [, kind, sellerId, amt, rbx] = interaction.customId.split(':');
         const info = getInfo(sellerId);
+        // /가격 · /로벅스 카드의 [입금 안내하기] → 계산한 판매자만, 입금 안내 카드를 모두에게 보내요
+        if (kind === 'send') {
+            if (interaction.user.id !== sellerId) {
+                await interaction.reply({ content: '계산한 판매자만 누를 수 있어요.', flags: MessageFlags.Ephemeral }).catch(() => {});
+                return true;
+            }
+            if (!info) {
+                await interaction.reply({ content: '먼저 `/입금수정` 으로 내 계좌 정보를 저장해 주세요.', flags: MessageFlags.Ephemeral }).catch(() => {});
+                return true;
+            }
+            const robux = Number(rbx) || 0;
+            await interaction.reply({
+                flags: MessageFlags.IsComponentsV2,
+                components: [card(info, interaction.user.username, { sellerId, amount: Number(amt) || 0, item: robux ? `${robux.toLocaleString('ko-KR')} 로벅스` : '' })],
+                allowedMentions: { parse: [] },
+            }).catch((e) => console.error('[입금안내] 버튼 전송 실패:', e.message));
+            return true;
+        }
         if (!info) {
             await interaction.reply({ content: '판매자의 입금 정보가 없어요. 판매자에게 다시 안내를 요청해 주세요.', flags: MessageFlags.Ephemeral }).catch(() => {});
             return true;

@@ -59,6 +59,10 @@ async function handle(interaction, { roleId, isAdmin, getGuildIconBuf, color }) 
     const amountIn = interaction.options.getNumber(isPrice ? '로벅스' : '금액', true);
     const priv = interaction.options.getBoolean('나만보기') === true;
     const result = isPrice ? Math.ceil(((amountIn / rate) * 10000) / 100) * 100 : Math.floor((amountIn / 10000) * rate);
+    // [입금 안내하기] : 계산한 금액 · 로벅스로 내 입금 안내 카드를 바로 보내요 (deposit.js 에서 처리)
+    const won = isPrice ? result : amountIn;
+    const robux = isPrice ? amountIn : result;
+    const depositRow = { type: 1, components: [{ type: 2, style: 1, label: '입금 안내하기', custom_id: `dep:send:${interaction.user.id}:${Math.round(won)}:${Math.round(robux)}` }] };
 
     // 보통 1초 안에 끝나서 "생각 중..." 없이 바로 카드가 떠요. 혹시 2초 넘게 걸리면 그때만 기다림 표시를 해요.
     let deferP = null;
@@ -87,7 +91,7 @@ async function handle(interaction, { roleId, isAdmin, getGuildIconBuf, color }) 
         // 서버의 다른 카드들과 같은 컴포넌트 V2 이미지 카드
         await send({
             flags: MessageFlags.IsComponentsV2,
-            components: [{ type: 17, accent_color: 0x7cc4ff, components: [{ type: 12, items: [{ media: { url: 'attachment://calc.png' } }] }] }],
+            components: [{ type: 17, accent_color: 0x7cc4ff, components: [{ type: 12, items: [{ media: { url: 'attachment://calc.png' } }] }, depositRow] }],
             files: [new AttachmentBuilder(buf, { name: 'calc.png' })],
             allowedMentions: { parse: [] },
         });
@@ -102,7 +106,7 @@ async function handle(interaction, { roleId, isAdmin, getGuildIconBuf, color }) 
                 ? `## 로벅스 가격 결과\n**만 원당 로벅스 가격 : \`${rate.toLocaleString()}\`\n구매할 로벅스 수량 : \`${amountIn.toLocaleString()}\`**\n\n**계산된 로벅스 가격 = \`${result.toLocaleString()}\`원**`
                 : `## 지급 로벅스 결과\n**만 원당 로벅스 가격 : \`${rate.toLocaleString()}\`\n보낼 금액 : \`${amountIn.toLocaleString()}\`원**\n\n**계산된 로벅스 수량 = \`${result.toLocaleString()}\` R$**`
         );
-    await send({ embeds: [embed] }).catch(() => {});
+    await send({ embeds: [embed], components: [depositRow] }).catch(() => {});
     return true;
 }
 
