@@ -320,11 +320,22 @@ async function handle(interaction, { canUse }) {
                 return true;
             }
             const robux = Number(rbx) || 0;
-            await interaction.reply({
+            const payload = {
                 flags: MessageFlags.IsComponentsV2,
                 components: [card(info, interaction.user.username, { sellerId, amount: Number(amt) || 0, item: robux ? `${robux.toLocaleString('ko-KR')} 로벅스` : '' })],
                 allowedMentions: { parse: [] },
-            }).catch((e) => console.error('[입금안내] 버튼 전송 실패:', e.message));
+            };
+            // 계산 카드를 그 자리에서 입금 안내로 바꿔요
+            // (나만보기로 계산한 카드는 바꿔도 나만 보이니까, 그때는 모두에게 보이게 새로 보내요)
+            const ephemeral = interaction.message?.flags?.has(MessageFlags.Ephemeral);
+            if (ephemeral) {
+                await interaction.reply(payload).catch((e) => console.error('[입금안내] 버튼 전송 실패:', e.message));
+            } else {
+                await interaction.update({ ...payload, embeds: [], attachments: [] }).catch(async (e) => {
+                    console.error('[입금안내] 카드 바꾸기 실패, 새로 보내요:', e.message);
+                    if (!interaction.replied && !interaction.deferred) await interaction.reply(payload).catch(() => {});
+                });
+            }
             return true;
         }
         if (!info) {
