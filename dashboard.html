@@ -852,7 +852,7 @@ function route() {
     else if (s === 'tickets') state.page = h[3] === 'settings' ? 'tsettings' : 'tickets';
     else if (s === 'p' && h[3]) { state.page = 'panel'; if (state.pid !== h[3]) state.optIdx = 0; state.pid = h[3]; state.tab = h[4] || 'message'; }
     else if (s === 'welcome') { state.page = 'welcome'; state.wtab = h[3] === 'leave' ? 'leave' : 'welcome'; }
-    else if (['stats', 'purchases', 'users', 'auto'].includes(s)) state.page = s;
+    else if (['stats', 'purchases', 'users', 'auto', 'admincmd'].includes(s)) state.page = s;
     else state.page = 'overview';
   }
   load();
@@ -930,7 +930,7 @@ function renderSide() {
     h += `<div class="g"><div class="gicon">${g.icon ? `<img src="${esc(g.icon)}" alt="">` : esc(g.name.slice(0, 1))}</div><div><b>${esc(g.name)}</b><span class="muted">관리 중</span></div></div><nav class="nav">
       ${nb(b, ic('home') + '개요', p === 'overview')}${nb(b + '/tickets', ic('ticket') + '티켓', ['tickets', 'tsettings', 'panel'].includes(p))}
       ${nb(b + '/stats', ic('chart') + '서버 통계', p === 'stats')}${nb(b + '/purchases', ic('receipt') + '구매 로그', p === 'purchases')}${nb(b + '/users', ic('user') + '유저 정보', p === 'users')}
-      ${nb(b + '/welcome', ic('userplus') + '환영 / 퇴장', p === 'welcome')}${nb(b + '/auto', ic('chat') + '자동응답', p === 'auto')}
+      ${nb(b + '/welcome', ic('userplus') + '환영 / 퇴장', p === 'welcome')}${nb(b + '/auto', ic('chat') + '자동응답', p === 'auto')}${nb(b + '/admincmd', ic('shield') + '관리자 명령어', p === 'admincmd')}
       <div class="sec">기타</div>${nb('#/', ic('back') + '서버 목록', false)}`;
   } else {
     h += `<div class="g"><div class="gicon">${me.avatar ? `<img src="${esc(me.avatar)}" alt="">` : esc((me.name || '?').slice(0, 1))}</div><div><b>${esc(me.name)}</b><span class="muted">${me.isAdmin ? '관리자' : '내 계정'}</span></div></div><nav class="nav">
@@ -957,10 +957,10 @@ function renderMain() {
   }
   const p = state.page;
   const needGuild = !['home', 'account', 'apply', 'support', 'me', 'notifications', 'seller', 'sellers', 'group'].includes(p) && !p.startsWith('admin-') && !p.startsWith('doc-');
-  const showBar = ['panel', 'tsettings', 'welcome', 'auto'].includes(p);
+  const showBar = ['panel', 'tsettings', 'welcome', 'auto', 'admincmd'].includes(p);
   if (needGuild && (!state.gid || !state.data)) { main.innerHTML = SK(6, true); $('#bar').innerHTML = ''; return; }
   renderBar();
-  const fn = { home: pgHome, account: pgAccount, overview: pgOverview, tickets: pgTickets, tsettings: pgTSettings, panel: pgPanel, stats: pgStats, purchases: pgPurchases, users: pgUsers, welcome: pgWelcome, auto: pgAuto,
+  const fn = { home: pgHome, account: pgAccount, overview: pgOverview, tickets: pgTickets, tsettings: pgTSettings, panel: pgPanel, stats: pgStats, purchases: pgPurchases, users: pgUsers, welcome: pgWelcome, auto: pgAuto, admincmd: pgAdminCmd,
     apply: pgApply, me: pgMe, notifications: pgNoti, seller: pgSeller, sellers: pgSellers, group: pgGroup, 'admin-support': pgAdminSupport, 'admin-applications': pgAdminApps, 'admin-logs': pgAdminLogs, 'admin-accounts': pgAdminAccounts, 'admin-site': pgAdminSite }[p] || (p.startsWith('doc-') ? pgDoc : null);
   if (!fn) { main.innerHTML = '<div class="empty">페이지를 찾을 수 없어요.</div>'; return; }
   if (p === 'panel' && !curPanel()) { location.hash = `#/g/${state.gid}/tickets`; return; }
@@ -1295,7 +1295,7 @@ function markDirty() {
 }
 function renderBar() {
   const bar = $('#bar');
-  if (!state.dirty || !['panel', 'tsettings', 'welcome', 'auto'].includes(state.page)) {
+  if (!state.dirty || !['panel', 'tsettings', 'welcome', 'auto', 'admincmd'].includes(state.page)) {
     if (bar.dataset.state !== 'saving') { bar.innerHTML = ''; bar.dataset.state = ''; }
     return;
   }
@@ -1340,7 +1340,7 @@ async function pgOverview(main) {
       <div class="card stat"><div class="k">열린 티켓</div><div class="v">${cnt(s.openTickets, '개')}</div></div>
       <div class="card stat"><div class="k">최근 7일 매출</div><div class="v">${cnt(s.week.spent, '원')}</div><div class="s">거래 ${fmtN(s.week.count)}건</div></div>
       <div class="card stat"><div class="k">최근 7일 로벅스</div><div class="v">${cnt(s.week.robux)}</div></div></div>
-      <div class="grid gap">${[[ic('ticket', 24), '티켓', '패널·선택기·양식 설정', b + '/tickets'], [ic('chart', 24), '서버 통계', '기간별 구매·가입 통계', b + '/stats'], [ic('receipt', 24), '구매 로그', '최근 구매 기록', b + '/purchases'], [ic('user', 24), '유저 정보', '검색하고 수정', b + '/users'], [ic('userplus', 24), '환영 / 퇴장', '입장·퇴장 메시지', b + '/welcome'], [ic('chat', 24), '자동응답', '명령어와 답변', b + '/auto']]
+      <div class="grid gap">${[[ic('ticket', 24), '티켓', '패널·선택기·양식 설정', b + '/tickets'], [ic('chart', 24), '서버 통계', '기간별 구매·가입 통계', b + '/stats'], [ic('receipt', 24), '구매 로그', '최근 구매 기록', b + '/purchases'], [ic('user', 24), '유저 정보', '검색하고 수정', b + '/users'], [ic('userplus', 24), '환영 / 퇴장', '입장·퇴장 메시지', b + '/welcome'], [ic('chat', 24), '자동응답', '명령어와 답변', b + '/auto'], [ic('shield', 24), '관리자 명령어', '관리자만 쓰는 명령어', b + '/admincmd']]
         .map(([i, t, d, h], k) => `<div class="card srv stg" style="cursor:pointer;text-align:left;align-items:flex-start;--i:${k}" data-go="${h}"><div class="ic" style="margin-bottom:0">${i}</div><b>${t}</b><div class="muted">${d}</div></div>`).join('')}</div>`;
     countUp($('#ovw'));
   } catch (e) { if ($('#ovw')) $('#ovw').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
@@ -1634,10 +1634,10 @@ function renderWPreview() {
 
 // ---------- 자동응답 ----------
 function pgAuto(main) {
-  const list = C().responders, f = F('com');
+  const f = F('com'), list = C().responders.map((r, i) => [r, i]).filter(([r]) => !r.adminOnly);
   main.innerHTML = `<div class="row between"><div><h1>자동응답</h1><p class="muted">명령어(또는 글)와 답변을 정해두면, 누가 그 글을 쓸 때 봇이 답해요. 변수: {user} {username} {server} {count}</p></div>
     <button class="btn" data-act="list-add" data-kind="responder" data-s="com" data-base="responders">+ 자동응답 추가</button></div>
-    <div class="gap">${list.length ? list.map((r, i) => `<div class="qcard"><div class="head"><span>${esc(r.trigger || '(새 자동응답)')} ${r.enabled ? '' : '<span class="tag off">꺼짐</span>'}</span><div class="tools">
+    <div class="gap">${list.length ? list.map(([r, i]) => `<div class="qcard"><div class="head"><span>${esc(r.trigger || '(새 자동응답)')} ${r.enabled ? '' : '<span class="tag off">꺼짐</span>'}</span><div class="tools">
       <button data-act="list-up" data-s="com" data-base="responders" data-i="${i}">${ic('up', 16)}</button><button data-act="list-down" data-s="com" data-base="responders" data-i="${i}">${ic('down', 16)}</button><button data-act="list-del" data-s="com" data-base="responders" data-i="${i}">${ic('x', 16)}</button></div></div>
       <div class="cols"><div>${f.toggle('사용', '끄면 응답하지 않아요.', `responders.${i}.enabled`)}${f.text('명령어 / 글', `responders.${i}.trigger`, { max: 100, ph: '!규칙' })}
         ${f.select('일치 방식', `responders.${i}.match`, [['exact', '똑같이 쓸 때'], ['startsWith', '이 글로 시작할 때'], ['contains', '이 글이 들어 있을 때']])}</div>
@@ -1647,6 +1647,26 @@ function pgAuto(main) {
       <div class="cols"><div>${f.toggle('임베드로 보내기', '꾸민 상자 형태로 보내요.', `responders.${i}.embed`)}${f.color('임베드 색', `responders.${i}.color`)}</div>
       <div>${f.toggle('답장으로 보내기', '쓴 글에 답장하는 형태로 보내요.', `responders.${i}.reply`)}${f.toggle('쓴 글 지우기', '답변을 보내고 쓴 글은 지워요. (봇에 메시지 관리 권한 필요)', `responders.${i}.deleteTrigger`)}</div></div></div>`).join('')
       : '<div class="card empty">아직 자동응답이 없어요. "자동응답 추가"를 눌러 만들어 보세요.<br>예) 명령어 <b>!규칙</b> → 서버 규칙 안내</div>'}</div>`;
+}
+
+// ---------- 관리자 명령어 (자동응답과 같은 곳에 저장하고 adminOnly 로 구분해요) ----------
+function pgAdminCmd(main) {
+  const f = F('com'), list = C().responders.map((r, i) => [r, i]).filter(([r]) => r.adminOnly);
+  main.innerHTML = `<div class="row between"><div><h1>관리자 명령어</h1><p class="muted">관리자가 쓸 때만 봇이 답하는 명령어예요. 다른 사람이 쓰면 아무 반응도 없어요. 변수: {user} {username} {server} {count}</p></div>
+    <button class="btn" data-act="list-add" data-kind="admincmd" data-s="com" data-base="responders">+ 명령어 추가</button></div>
+    <div class="gap">${list.length ? list.map(([r, i]) => `<div class="qcard"><div class="head"><span>${esc(r.trigger || '(새 명령어)')} <span class="tag">관리자 전용</span> ${r.enabled ? '' : '<span class="tag off">꺼짐</span>'}</span><div class="tools">
+      <button data-act="list-up" data-s="com" data-base="responders" data-i="${i}" aria-label="위로">${ic('up', 16)}</button><button data-act="list-down" data-s="com" data-base="responders" data-i="${i}" aria-label="아래로">${ic('down', 16)}</button><button data-act="list-del" data-s="com" data-base="responders" data-i="${i}" aria-label="삭제">${ic('x', 16)}</button></div></div>
+      <div class="cols"><div>${f.toggle('사용', '끄면 응답하지 않아요.', `responders.${i}.enabled`)}${f.text('명령어', `responders.${i}.trigger`, { max: 100, ph: '.soddu' })}
+        ${f.select('일치 방식', `responders.${i}.match`, [['startsWith', '이 글로 시작할 때 (뒤에 멘션 가능)'], ['exact', '똑같이 쓸 때'], ['contains', '이 글이 들어 있을 때']])}
+        ${f.area('보낼 내용 (계좌 등)', `responders.${i}.response`, { max: 2000, hint: '계좌번호를 `백틱`으로 감싸면 눌러서 복사하기 쉬워요.' })}
+        ${f.toggle('임베드로 보내기', '꾸민 상자 형태로 보내요.', `responders.${i}.embed`)}${f.color('임베드 색', `responders.${i}.color`)}</div>
+      <div>${f.toggle('거래 안내 사진 붙이기', '봇에 들어 있는 거래 안내사항 사진을 보내요. 켜면 아래 사진 주소 대신 이 사진이 나가요.', `responders.${i}.guide`)}
+        <div class="rimg show"><img src="/trade-guide.png" alt="거래 안내사항 사진"></div>
+        ${f.text('다른 사진 주소 (선택)', `responders.${i}.image`, { type: 'url', ph: 'https://i.imgur.com/....png' })}
+        <div class="rimg ${r.image ? 'show' : ''}" id="rimg-${i}">${r.image ? `<img src="${esc(r.image)}" alt="" referrerpolicy="no-referrer">` : ''}<span class="muted">사진을 불러올 수 없어요. 주소를 확인해 주세요.</span></div>
+        ${f.toggle('이중창 방법 버튼 붙이기', '버튼을 누른 사람에게만 이중창 예시가 보여요.', `responders.${i}.exButton`)}${f.text('버튼 글자', `responders.${i}.exLabel`, { max: 40, ph: '이중창 방법 보기' })}
+        ${f.toggle('답장으로 보내기', '쓴 글에 답장하는 형태로 보내요.', `responders.${i}.reply`)}${f.toggle('쓴 글 지우기', '답변을 보내고 쓴 글은 지워요. (봇에 메시지 관리 권한 필요)', `responders.${i}.deleteTrigger`)}</div></div></div>`).join('')
+      : '<div class="card empty">아직 관리자 명령어가 없어요. "명령어 추가"를 눌러 만들어 보세요.<br>예) <b>.soddu</b> → 계좌 + 거래 안내 사진 + 이중창 버튼</div>'}</div>`;
 }
 
 document.addEventListener('input', (e) => {
@@ -2625,6 +2645,7 @@ const TEMPLATES = {
   question: () => ({ label: '', placeholder: '', required: true, long: false }),
   option: () => ({ id: rid(), label: '', description: '', emoji: '', categoryId: '', nameFormat: '', welcomeTitle: '', welcomeMessage: '', supportRoleIds: [], questions: [] }),
   responder: () => ({ ...state.data.defaultResponder, id: rid(), trigger: '', response: '' }),
+  admincmd: () => ({ ...state.data.defaultResponder, id: rid(), trigger: '', response: '', match: 'startsWith', embed: true, adminOnly: true, guide: true, exButton: true }),
 };
 
 document.addEventListener('click', async (e) => {
@@ -2692,11 +2713,11 @@ document.addEventListener('click', async (e) => {
       const kind = el.dataset.kind;
       if (kind === 'question' && arr.length >= 5) return;
       if (kind === 'option' && arr.length >= 25) return;
-      if (kind === 'responder' && arr.length >= 50) return toast('자동응답은 최대 50개예요.', true);
+      if ((kind === 'responder' || kind === 'admincmd') && arr.length >= 50) return toast('자동응답과 관리자 명령어는 합쳐서 최대 50개예요.', true);
       arr.push(TEMPLATES[kind]());
       if (kind === 'option') state.optIdx = arr.length - 1;
     } else if (act === 'list-del') { arr.splice(i, 1); if (el.dataset.base === 'options' && state.optIdx >= arr.length) state.optIdx = Math.max(0, arr.length - 1); }
-    else { const j = act === 'list-up' ? i - 1 : i + 1; if (j < 0 || j >= arr.length) return; [arr[i], arr[j]] = [arr[j], arr[i]]; if (el.dataset.base === 'options' && state.optIdx === i) state.optIdx = j; }
+    else { const d = act === 'list-up' ? -1 : 1; let j = i + d; if (el.dataset.base === 'responders') while (arr[j] && !!arr[j].adminOnly !== !!arr[i].adminOnly) j += d; if (j < 0 || j >= arr.length) return; [arr[i], arr[j]] = [arr[j], arr[i]]; if (el.dataset.base === 'options' && state.optIdx === i) state.optIdx = j; }
     markDirty(); if (state.page === 'panel') renderTab(); else renderMain(); return;
   }
   if (act === 'save') { await save(); return; }
@@ -2845,7 +2866,7 @@ async function save() {
     // 저장 완료: 바가 초록색으로 바뀌고 → 잠깐 뒤 아래로 사라져요
     const sb = $('#savebar'), in2 = sb && sb.querySelector('.in');
     if (sb) { sb.classList.add('done'); in2.innerHTML = '<span class="ck">✓</span><span class="st">저장을 완료했어요</span>'; }
-    if (page === 'auto' && state.page === 'auto') renderMain();
+    if (['auto', 'admincmd'].includes(page) && state.page === page) renderMain();
     setTimeout(() => { const s2 = $('#savebar'); if (s2 && !state.dirty) s2.classList.add('out'); }, 1500);
     setTimeout(() => { state.busy = false; bar.dataset.state = ''; if (!state.dirty) bar.innerHTML = ''; else renderBar(); }, 1950);
     return true;

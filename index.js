@@ -547,7 +547,7 @@ client.once('ready', async () => {
 
     // 티켓 / 퇴장 메시지 + 웹 대시보드 시작
     tickets.init(client);
-    community.init(client);
+    community.init(client, { isAdmin: (member) => !!member && isAdmin(member) }); // 관리자 명령어 권한 확인
     web.start(client);
     weekly.start(client);
     // 티켓툴 티켓이 열리면 구매로그 설정 패널 자동 생성 (판매자 역할 / 관리자만 사용)

@@ -38,6 +38,7 @@ const PUBLIC_DIR = __dirname; // 아이콘 파일들은 저장소 맨 위에 있
 const STATIC = {
     '/logo.png': ['logo.png', 'image/png'],
     '/og.png': ['og.png', 'image/png'],
+    '/trade-guide.png': ['trade-guide.png', 'image/png'],
     '/icon.svg': ['icon.svg', 'image/svg+xml'],
     '/icon-192.png': ['icon-192.png', 'image/png'],
     '/icon-512.png': ['icon-512.png', 'image/png'],
@@ -734,7 +735,7 @@ async function handleGuildApi(req, res, guild, account, sub) {
         }
         const cfg = community.sanitizeCommunity(body, guild);
         store.saveCommunity(guild.id, cfg);
-        logEvent(req, 'action', account, { detail: `${guild.name}: 환영/퇴장/자동응답 저장` });
+        logEvent(req, 'action', account, { detail: `${guild.name}: 환영/퇴장/자동응답/관리자 명령어 저장` });
         return send(res, 200, { community: community.loadCommunity(guild.id) });
     }
     if (req.method === 'POST' && sub === 'community/preview') {

@@ -9,10 +9,7 @@ const {
     SlashCommandBuilder, ApplicationIntegrationType, InteractionContextType, AttachmentBuilder, MessageFlags,
     ModalBuilder, TextInputBuilder, TextInputStyle, ActionRowBuilder,
 } = require('discord.js');
-const { createCanvas } = require('@napi-rs/canvas');
 const store = require('./store');
-const { helpers } = require('./purchaseCard');
-const { rr, setStroke, fit, ensureFonts } = helpers;
 
 const FILE = path.join(store.DATA_DIR, 'deposit.json');
 let db = {};
@@ -89,218 +86,28 @@ function card(info, sellerName, o) {
 }
 
 // ---------- 이중창 인증 예시 이미지 ----------
-// 이중창 인증 = 송금을 마친 뒤 앱 전환 화면에서 [디스코드 대화]와 [은행 앱 송금 완료]가 함께 보이게 캡처한 사진
-// 목적: 다른 사람이 입금하는 3자 입금(대리 입금)을 막아요.
-async function renderExample(info, amount) {
-    ensureFonts();
-    const W = 1200, H = 760;
-    const c = createCanvas(W, H);
-    const ctx = c.getContext('2d');
-    const amt = amount ? won(amount) : '19,000원';
-    ctx.textBaseline = 'alphabetic';
-    ctx.textAlign = 'left';
+// 이중창 인증 = 송금을 마친 뒤 최근 앱 화면에서 [디스코드 대화]와 [은행 앱 이체 완료]가 함께 보이게 캡처한 사진
+// 목적: 다른 사람이 입금하는 3자 입금(대리 입금)을 막아요. 사진을 바꾸려면 double-window.png 만 바꾸면 돼요.
+const EXAMPLE_FILE = path.join(__dirname, 'double-window.png');
 
-    // 전체 배경
-    let g = ctx.createLinearGradient(0, 0, W, H);
-    g.addColorStop(0, '#F3F8FE');
-    g.addColorStop(1, '#E3EFFC');
-    rr(ctx, 0, 0, W, H, 40);
-    ctx.fillStyle = g;
-    ctx.fill();
-
-    // ----- 휴대폰 (일반적인 폰 비율 약 9:19.5) - 실제 앱 전환 화면 느낌 -----
-    const px = 70, py = 24, pw = 330, ph = 712;
-    ctx.save();
-    ctx.shadowColor = 'rgba(27,43,68,0.28)'; ctx.shadowBlur = 44; ctx.shadowOffsetY = 16;
-    rr(ctx, px - 11, py - 11, pw + 22, ph + 22, 60);
-    ctx.fillStyle = '#20242C';
-    ctx.fill();
-    ctx.restore();
-    rr(ctx, px - 11, py - 11, pw + 22, ph + 22, 60);
-    setStroke(ctx, '#3A404B', 2);
-    ctx.stroke();
-
-    ctx.save();
-    rr(ctx, px, py, pw, ph, 50);
-    ctx.clip();
-    // 배경화면: 흐린 하늘 + 빛 번짐 (앱 전환 화면은 배경이 흐려져 보여요)
-    g = ctx.createLinearGradient(px, py, px, py + ph);
-    g.addColorStop(0, '#8FB7E6');
-    g.addColorStop(0.45, '#6F9BD3');
-    g.addColorStop(1, '#3E5F95');
-    ctx.fillStyle = g;
-    ctx.fillRect(px, py, pw, ph);
-    const blob = (x, y, r, col) => { const rg = ctx.createRadialGradient(x, y, 0, x, y, r); rg.addColorStop(0, col); rg.addColorStop(1, 'rgba(255,255,255,0)'); ctx.fillStyle = rg; ctx.fillRect(x - r, y - r, r * 2, r * 2); };
-    blob(px + 40, py + 90, 230, 'rgba(255,255,255,0.5)');
-    blob(px + pw - 20, py + 330, 180, 'rgba(190,220,255,0.35)');
-    blob(px + 80, py + ph - 40, 220, 'rgba(120,170,235,0.45)');
-    ctx.fillStyle = 'rgba(10,20,40,0.12)';
-    ctx.fillRect(px, py, pw, ph);
-
-    // 상태 표시줄 (시간 · 신호 · 와이파이 · 배터리)
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '17px NSKB';
-    ctx.fillText('9:41', px + 34, py + 38);
-    for (let i = 0; i < 4; i++) { rr(ctx, px + pw - 102 + i * 6, py + 33 - (i + 1) * 3, 4, (i + 1) * 3, 1); ctx.fill(); }
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
-    for (const r of [10, 6]) { ctx.beginPath(); ctx.arc(px + pw - 64, py + 34, r, Math.PI * 1.25, Math.PI * 1.75); ctx.stroke(); }
-    ctx.beginPath(); ctx.arc(px + pw - 64, py + 33, 1.8, 0, 7); ctx.fill();
-    rr(ctx, px + pw - 50, py + 24, 26, 13, 4); setStroke(ctx, 'rgba(255,255,255,0.9)', 1.5); ctx.stroke();
-    rr(ctx, px + pw - 48, py + 26, 17, 9, 2.5); ctx.fillStyle = '#fff'; ctx.fill();
-    // 다이내믹 아일랜드
-    rr(ctx, px + pw / 2 - 52, py + 14, 104, 31, 16);
-    ctx.fillStyle = '#05070B';
-    ctx.fill();
-
-    // 앱 아이콘 (실제 앱 로고 대신 깔끔한 기본 아이콘)
-    const appIcon = (x, y, kind) => {
-        const s = 34;
-        ctx.save();
-        ctx.shadowColor = 'rgba(0,0,0,0.18)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2;
-        rr(ctx, x, y, s, s, 9);
-        const ig = ctx.createLinearGradient(x, y, x, y + s);
-        if (kind === 'chat') { ig.addColorStop(0, '#6C7BF5'); ig.addColorStop(1, '#4F5DDD'); }
-        else { ig.addColorStop(0, '#3D95F5'); ig.addColorStop(1, '#1F6FD8'); }
-        ctx.fillStyle = ig;
-        ctx.fill();
-        ctx.restore();
-        ctx.fillStyle = '#ffffff';
-        if (kind === 'chat') {
-            // 말풍선 + 점 세 개
-            rr(ctx, x + 7, y + 8.5, 20, 14.5, 7); ctx.fill();
-            ctx.beginPath(); ctx.moveTo(x + 11, y + 21); ctx.lineTo(x + 9.5, y + 26.5); ctx.lineTo(x + 16, y + 22.5); ctx.closePath(); ctx.fill();
-            ctx.fillStyle = '#5463E6';
-            for (const dx of [12.3, 17, 21.7]) { ctx.beginPath(); ctx.arc(x + dx, y + 15.8, 1.7, 0, 7); ctx.fill(); }
-        } else {
-            // 은행 건물 (지붕 + 기둥 3개 + 바닥)
-            ctx.beginPath(); ctx.moveTo(x + 7, y + 13.5); ctx.lineTo(x + 17, y + 7); ctx.lineTo(x + 27, y + 13.5); ctx.closePath(); ctx.fill();
-            for (const dx of [9.5, 15.5, 21.5]) { rr(ctx, x + dx, y + 15.5, 3, 9, 1); ctx.fill(); }
-            rr(ctx, x + 7, y + 26, 20, 3, 1.5); ctx.fill();
-        }
-    };
-    const label = (x, y, t) => {
-        ctx.save();
-        ctx.shadowColor = 'rgba(0,0,0,0.25)'; ctx.shadowBlur = 4;
-        ctx.font = '16px NSKB'; ctx.fillStyle = '#ffffff'; ctx.fillText(t, x + 42, y + 23);
-        ctx.restore();
-    };
-    const avatar = (x, y, r, c1, c2, initial) => {
-        const ag = ctx.createLinearGradient(x - r, y - r, x + r, y + r);
-        ag.addColorStop(0, c1); ag.addColorStop(1, c2);
-        ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = ag; ctx.fill();
-        ctx.fillStyle = '#fff'; ctx.font = `${Math.round(r)}px NSKB`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(initial, x, y + 1); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-    };
-
-    // 뒤쪽 카드: 디스코드 대화 (밝은 테마)
-    const ax = px + 16, ay = py + 176, aw = 196, ah = 452;
-    appIcon(ax, ay - 46, 'chat');
-    label(ax, ay - 46, '디스코드');
-    ctx.save();
-    ctx.shadowColor = 'rgba(10,25,55,0.3)'; ctx.shadowBlur = 26; ctx.shadowOffsetY = 8;
-    rr(ctx, ax, ay, aw, ah, 30);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fill();
-    ctx.restore();
-    ctx.save();
-    rr(ctx, ax, ay, aw, ah, 30);
-    ctx.clip();
-    // 상단 바
-    ctx.fillStyle = '#F7F7F9'; ctx.fillRect(ax, ay, aw, 52);
-    ctx.strokeStyle = '#4B5262'; ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    ctx.beginPath(); ctx.moveTo(ax + 22, ay + 20); ctx.lineTo(ax + 16, ay + 27); ctx.lineTo(ax + 22, ay + 34); ctx.stroke();
-    ctx.font = '15px NSKB'; ctx.fillStyle = '#80848E'; ctx.fillText('#', ax + 32, ay + 32);
-    ctx.fillStyle = '#2E3338'; ctx.fillText('구매-티켓', ax + 45, ay + 32);
-    ctx.fillStyle = '#E3E5E8'; ctx.fillRect(ax, ay + 52, aw, 1);
-    // 메시지
-    const msg = (y, name, color, av, lines, time) => {
-        avatar(ax + 26, y + 12, 13, av[0], av[1], name.slice(0, 1));
-        ctx.font = '13px NSKB'; ctx.fillStyle = color; ctx.fillText(name, ax + 46, y + 9);
-        const nw = ctx.measureText(name).width;
-        ctx.font = '10px NSK'; ctx.fillStyle = '#9A9FA8'; ctx.fillText(time, ax + 50 + nw, y + 9);
-        lines.forEach((l, i) => { ctx.font = '14px NSK'; ctx.fillStyle = '#2E3338'; ctx.fillText(l, ax + 46, y + 31 + i * 21); });
-    };
-    msg(ay + 74, '판매자', '#C0478A', ['#F7A6C9', '#D9669B'], ['입금 후', '이중창 인증', '부탁해요'], '오후 2:41');
-    msg(ay + 178, '구매자', '#4F5DD8', ['#A9B6FF', '#6C7BF5'], ['입금했어요', '이중창 인증', '보내요'], '오후 2:43');
-    // 입력창
-    ctx.fillStyle = '#F2F3F5';
-    rr(ctx, ax + 12, ay + ah - 54, aw - 24, 38, 19); ctx.fill();
-    ctx.beginPath(); ctx.arc(ax + 31, ay + ah - 35, 11, 0, 7); ctx.fillStyle = '#E3E5E8'; ctx.fill();
-    ctx.strokeStyle = '#6D7380'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(ax + 31, ay + ah - 41); ctx.lineTo(ax + 31, ay + ah - 29); ctx.moveTo(ax + 25, ay + ah - 35); ctx.lineTo(ax + 37, ay + ah - 35); ctx.stroke();
-    ctx.font = '12px NSK'; ctx.fillStyle = '#9A9FA8'; ctx.fillText('#구매-티켓에 메시지', ax + 48, ay + ah - 31);
-    ctx.restore();
-
-    // 앞쪽 카드: 은행 앱 송금 완료 (오른쪽이 화면 밖으로 살짝 나가요)
-    const bx = px + 148, by = py + 150, bw = 214, bh = 504;
-    appIcon(bx, by - 46, 'bank');
-    label(bx, by - 46, '은행 앱');
-    ctx.save();
-    ctx.shadowColor = 'rgba(10,25,55,0.34)'; ctx.shadowBlur = 32; ctx.shadowOffsetY = 10;
-    rr(ctx, bx, by, bw, bh, 30);
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
-    ctx.restore();
-    ctx.strokeStyle = '#4B5262'; ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    ctx.beginPath(); ctx.moveTo(bx + 24, by + 22); ctx.lineTo(bx + 18, by + 29); ctx.lineTo(bx + 24, by + 36); ctx.stroke();
-    const cx = bx + 92;
-    const cg = ctx.createLinearGradient(cx, by + 118, cx, by + 182);
-    cg.addColorStop(0, '#4A9BF7'); cg.addColorStop(1, '#2672E0');
-    ctx.beginPath(); ctx.arc(cx, by + 150, 31, 0, 7); ctx.fillStyle = cg; ctx.fill();
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 6.5;
-    ctx.beginPath(); ctx.moveTo(cx - 13, by + 151); ctx.lineTo(cx - 3, by + 161); ctx.lineTo(cx + 15, by + 140); ctx.stroke();
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#191F28';
-    const f1 = fit(ctx, `${clip(info.holder, 10)}님에게`, 'NSKB', 19, 13, 150);
-    ctx.font = `${f1.size}px NSKB`; ctx.fillText(f1.text, cx, by + 226);
-    const f2 = fit(ctx, `${amt}을`, 'NSKB', 19, 13, 150);
-    ctx.font = `${f2.size}px NSKB`; ctx.fillText(f2.text, cx, by + 253);
-    ctx.font = '19px NSKB'; ctx.fillText('보냈어요', cx, by + 280);
-    rr(ctx, cx - 44, by + 298, 88, 28, 9); ctx.fillStyle = '#F2F4F6'; ctx.fill();
-    ctx.font = '12.5px NSK'; ctx.fillStyle = '#6B7684'; ctx.fillText('메모 남기기', cx, by + 317);
-    rr(ctx, bx + 14, by + bh - 82, 156, 46, 13); ctx.fillStyle = '#3182F6'; ctx.fill();
-    ctx.font = '15px NSKB'; ctx.fillStyle = '#fff'; ctx.fillText('확인', cx, by + bh - 53);
-    ctx.font = '11px NSK'; ctx.fillStyle = '#8B95A1'; ctx.fillText('수수료 0원', cx, by + bh - 18);
-    ctx.textAlign = 'left';
-
-    // 홈 인디케이터
-    rr(ctx, px + pw / 2 - 66, py + ph - 14, 132, 5, 3);
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    ctx.fill();
-    ctx.restore(); // 폰 화면 clip 끝
-
-    const num = (n, x, y, r = 17) => {
-        ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fillStyle = '#2F7FE0'; ctx.fill();
-        ctx.font = `${Math.round(r * 1.05)}px NSKB`; ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(String(n), x, y + 1); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-    };
-
-    // ----- 오른쪽 설명 -----
-    const tx = 480;
-    ctx.fillStyle = '#1B2B44'; ctx.font = '56px NSKB';
-    ctx.fillText('이중창 인증', tx, 140);
-    ctx.fillStyle = '#5B6B82'; ctx.font = '23px NSK';
-    ctx.fillText('송금을 마친 뒤 앱 전환 화면에서', tx, 190);
-    ctx.fillText('디스코드와 은행 앱을 함께 캡처해 주세요.', tx, 222);
-
-    const steps = [
-        [1, '앱 아이콘 두 개가 보이게', '디스코드와 은행 앱 아이콘이 모두 보여야 해요.'],
-        [2, '대화 내용이 보이게', '판매자와 나눈 디스코드 대화가 보여야 해요.'],
-        [3, '송금 내용이 보이게', '받는 분 이름과 금액이 보이는 완료 화면이에요.'],
-    ];
-    steps.forEach(([n, t, d], i) => {
-        const y = 300 + i * 112;
-        rr(ctx, tx - 8, y - 46, 660, 96, 24);
-        ctx.fillStyle = 'rgba(255,255,255,0.88)'; ctx.fill();
-        num(n, tx + 34, y + 2, 21);
-        ctx.fillStyle = '#1B2B44'; ctx.font = '26px NSKB'; ctx.fillText(t, tx + 74, y - 3);
-        ctx.font = '19px NSK'; ctx.fillStyle = '#5B6B82'; ctx.fillText(d, tx + 74, y + 30);
-    });
-    rr(ctx, tx - 8, 640, 660, 64, 20);
-    ctx.fillStyle = 'rgba(47,127,224,0.1)'; ctx.fill();
-    ctx.font = '20px NSKB'; ctx.fillStyle = '#1E63B8';
-    ctx.fillText('대리 입금(3자 입금)을 막기 위한 확인이에요.', tx + 18, 680);
-    return c.toBuffer('image/png');
+// 이중창 예시 보내기
+async function sendExample(sendFn, flags) {
+    try {
+        await sendFn({
+            flags,
+            components: [{
+                type: 17,
+                accent_color: ACCENT,
+                components: [
+                    { type: 10, content: '### 이중창 인증 예시\n송금을 마친 뒤 **최근 앱 화면**을 열고, 디스코드와 은행 앱이 함께 보이게 캡처해 주세요.\n-# 화면 녹화(3~5초)로도 인증할 수 있어요.' },
+                    { type: 12, items: [{ media: { url: 'attachment://example.png' } }] },
+                ],
+            }],
+            files: [new AttachmentBuilder(EXAMPLE_FILE, { name: 'example.png' })],
+        });
+    } catch (e) {
+        console.error('[입금안내] 예시 전송 실패:', e.message);
+    }
 }
 
 // ---------- 처리 ----------
@@ -338,6 +145,12 @@ async function handle(interaction, { canUse }) {
             }
             return true;
         }
+        // 관리자 명령어(.soddu 등) 아래 [이중창 방법 보기] 버튼 - 누른 사람에게만 보여요
+        if (kind === 'guide') {
+            await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => {});
+            await sendExample((p) => interaction.editReply(p), MessageFlags.IsComponentsV2);
+            return true;
+        }
         if (!info) {
             await interaction.reply({ content: '판매자의 입금 정보가 없어요. 판매자에게 다시 안내를 요청해 주세요.', flags: MessageFlags.Ephemeral }).catch(() => {});
             return true;
@@ -348,19 +161,7 @@ async function handle(interaction, { canUse }) {
             return true;
         }
         if (kind === 'ex') {
-            const buf = await renderExample(info, Number(amt) || 0);
-            await interaction.reply({
-                flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
-                components: [{
-                    type: 17,
-                    accent_color: ACCENT,
-                    components: [
-                        { type: 10, content: '### 이중창 인증 예시\n송금을 마친 뒤 화면 아래에서 위로 쓸어 올려 **앱 전환 화면**을 열고, 디스코드와 은행 앱이 함께 보이게 캡처해 주세요.\n-# 앱 아이콘 두 개 · 디스코드 대화 · 송금 완료 내용이 모두 보여야 해요.' },
-                        { type: 12, items: [{ media: { url: 'attachment://example.png' } }] },
-                    ],
-                }],
-                files: [new AttachmentBuilder(buf, { name: 'example.png' })],
-            }).catch((e) => console.error('[입금안내] 예시 전송 실패:', e.message));
+            await sendExample((p) => interaction.reply(p), MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral);
             return true;
         }
         return false;
@@ -428,4 +229,4 @@ async function handle(interaction, { canUse }) {
     return true;
 }
 
-module.exports = { commands, handle, renderExample };
+module.exports = { commands, handle };

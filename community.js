@@ -3,8 +3,13 @@
 // 글에 쓸 수 있는 변수
 //   {user} 멘션 · {username} 이름 · {server} 서버 이름 · {count} 현재 멤버 수 · {inviter} 초대한 사람 (환영 메시지만)
  
-const { ChannelType, EmbedBuilder } = require('discord.js');
+const path = require('path');
+const { ChannelType, EmbedBuilder, AttachmentBuilder } = require('discord.js');
 const store = require('./store');
+
+// 기본 거래 안내 사진 (봇에 들어 있어서 링크가 만료되지 않아요)
+const GUIDE_FILE = path.join(__dirname, 'trade-guide.png');
+const DEFAULT_BUTTON = '이중창 방법 보기';
  
 const DEFAULT_COLOR = '#7cc4ff';
  
@@ -53,6 +58,10 @@ function defaultResponder() {
         color: DEFAULT_COLOR,
         reply: true,
         deleteTrigger: false,
+        adminOnly: false, // true면 관리자 명령어 (관리자가 쓸 때만 답해요)
+        guide: false, // 기본 거래 안내 사진 붙이기
+        exButton: false, // 아래에 [이중창 방법 보기] 버튼 붙이기
+        exLabel: DEFAULT_BUTTON,
     };
 }
  
@@ -117,9 +126,13 @@ function sanitizeCommunity(input, guild) {
                 color: hex(r && r.color, DEFAULT_COLOR),
                 reply: r && r.reply === undefined ? true : bool(r && r.reply),
                 deleteTrigger: bool(r && r.deleteTrigger),
+                adminOnly: bool(r && r.adminOnly),
+                guide: bool(r && r.guide),
+                exButton: bool(r && r.exButton),
+                exLabel: str(r && r.exLabel, 40).trim() || DEFAULT_BUTTON,
             };
         })
-        .filter((r) => r.trigger && (r.response.trim() || r.image));
+        .filter((r) => r.trigger && (r.response.trim() || r.image || r.guide));
  
     return { welcome: msg('welcome', input && input.welcome), leave: msg('leave', input && input.leave), responders };
 }
@@ -233,6 +246,7 @@ async function handleMessage(message) {
  
     for (const r of list) {
         if (!r.enabled || !r.trigger || !matches(r, text)) continue;
+        if (r.adminOnly && !isAdmin(message.member)) continue; // 관리자 명령어는 다른 사람이 쓰면 조용히 넘어가요
         const key = `${r.id}:${message.channelId}`;
         const now = Date.now();
         if (now - (lastUsed.get(key) || 0) < 3000) return true;
@@ -242,7 +256,9 @@ async function handleMessage(message) {
         const body = fillVars(r.response, vars).slice(0, 4000);
         const payload = { allowedMentions: { users: [message.author.id], roles: [], parse: [], repliedUser: false } };
         const color = parseInt(hex(r.color, DEFAULT_COLOR).slice(1), 16);
-        const image = url(r.image);
+        const image = r.guide ? 'attachment://trade-guide.png' : url(r.image);
+        if (r.guide) payload.files = [new AttachmentBuilder(GUIDE_FILE, { name: 'trade-guide.png' })];
+        if (r.exButton) payload.components = [{ type: 1, components: [{ type: 2, style: 1, label: r.exLabel || DEFAULT_BUTTON, custom_id: 'dep:guide' }] }];
         if (r.embed) {
             const e = new EmbedBuilder().setColor(color);
             if (body.trim()) e.setDescription(body.slice(0, 4000));
@@ -265,7 +281,25 @@ async function handleMessage(message) {
     return false;
 }
  
-function init(client) {
+// 예전에 자동응답으로 만든 .soddu 를 관리자 명령어로 한 번만 바꿔요 (계좌 글은 그대로 둬요)
+function upgradeSoddu(client) {
+    for (const guild of client.guilds.cache.values()) {
+        const saved = store.getCommunity(guild.id);
+        let changed = false;
+        for (const r of saved.responders || []) {
+            if (r.adminOnly !== undefined || String(r.trigger).trim().toLowerCase() !== '.soddu') continue;
+            Object.assign(r, { adminOnly: true, guide: true, exButton: true, exLabel: DEFAULT_BUTTON });
+            changed = true;
+        }
+        if (changed) store.saveCommunity(guild.id, saved);
+    }
+}
+
+let isAdmin = () => false;
+
+function init(client, opts = {}) {
+    if (opts.isAdmin) isAdmin = opts.isAdmin;
+    try { upgradeSoddu(client); } catch (e) { console.error('[관리자 명령어] .soddu 옮기기 실패:', e.message); }
     client.on('guildMemberRemove', (member) => {
         onLeave(member).catch(() => {});
     });
