@@ -84,11 +84,13 @@ function messageTexts(m) {
         out.push([e.author && e.author.name, e.title, e.description, e.footer && e.footer.text].filter(Boolean).join('\n'));
     }
     for (const c of m.components || []) textsOfComponent(typeof c.toJSON === 'function' ? c.toJSON() : c, out);
-    return out.filter(Boolean);
+    // 눈에 안 보이는 글자(폭 0 공백 등)는 지워요
+    return out.map((t) => t.replace(/[\u200b-\u200f\u2060\ufeff]/g, '')).filter(Boolean);
 }
 
 // 코드 블록 언어 이름 (이것만 지워요. 아무 영어나 지우면 "```Builderman\n```" 같은 아이디 답이 사라져요)
 const LANG = '(?:(?:css|fix|yaml|yml|diff|ini|md|markdown|txt|text|ansi|js|json|py|html|xml|bash)\\n)?';
+const LANG_RE = new RegExp('^' + LANG, 'i');
 const CODE_OPEN_RE = new RegExp('```' + LANG, 'gi');
 const clean = (v) => String(v || '')
     .replace(CODE_OPEN_RE, '')
@@ -109,8 +111,13 @@ function extractQA(msgs) {
         for (const e of m.embeds) for (const f of e.fields || []) push(f.name, f.value);
         for (const t of messageTexts(m)) {
             let r;
-            const codeRe = new RegExp('(?:^|\\n)([^\\n`]+?)\\s*\\n\\s*```' + LANG + '([\\s\\S]*?)```', 'gi');
-            while ((r = codeRe.exec(t))) push(r[1], r[2]);
+            // 코드 블록 답변: ``` 바로 앞에 있는 마지막 줄이 질문이에요
+            // (티켓툴은 "**질문**```답```" 처럼 줄바꿈 없이 붙여 보내기도 해서 줄바꿈에 기대지 않아요)
+            const parts = t.split('```');
+            for (let i = 1; i < parts.length - 1; i += 2) {
+                const q = parts[i - 1].split('\n').map((x) => x.trim()).filter(Boolean).pop();
+                if (q) push(q, parts[i].replace(LANG_RE, ''));
+            }
             const boldRe = /\*\*([^*\n]+)\*\*\s*\n\s*([^\n`*][^\n]*)/g;
             while ((r = boldRe.exec(t))) push(r[1], r[2]);
             const colonRe = /^[\s*_#>\-]*([^:\n：`]{1,40}?)[\s*_]*[:：]\s*([^\n]+)$/gm;
@@ -197,8 +204,8 @@ async function normalizeAnswers(d) {
 
 async function gatherFromChannel(channel) {
     // 티켓 맨 처음 메시지부터 읽어요 (대화가 길어져도 양식을 찾을 수 있게)
-    const msgs = [...(await channel.messages.fetch({ after: channel.id, limit: 25, cache: false })).values()]
-        .filter(isFormSource)
+    const all = [...(await channel.messages.fetch({ after: channel.id, limit: 25, cache: false })).values()];
+    const msgs = all.filter(isFormSource)
         .sort((a, b) => a.createdTimestamp - b.createdTimestamp);
 
     const d = { channelId: channel.id, buyerId: null, sellerId: null, kind: null, item: '', count: '', price: '', roblox: '' };
@@ -210,6 +217,9 @@ async function gatherFromChannel(channel) {
         if (key === 'kind') { if (!d.kind) d.kind = parseKindInput(a); }
         else if (!d[key]) d[key] = a.slice(0, 200);
     }
+
+    // 양식을 못 읽었을 때 원인을 알 수 있게 개수만 남겨요 (내용은 안 남겨요)
+    if (!d.formRead) d.diag = `메시지 ${all.length} · 티켓툴 ${msgs.length} · 임베드 ${msgs.reduce((n, m) => n + m.embeds.length, 0)} · 글자 ${msgs.flatMap(messageTexts).join('').length}`;
 
     const sellers = await sellerMembers(channel.guild);
     const allText = msgs.flatMap(messageTexts).join('\n');
@@ -445,6 +455,7 @@ function editPayload(panelId, d) {
         `**수량** ${d.count || '미입력'}`,
         `**금액** ${d.price || '미입력'}`,
         `**로블록스 아이디** ${d.roblox || '미입력'}${d.roblox && d.robloxBad ? ' (로블록스에 없는 아이디예요)' : ''}`,
+        ...(d.diag && hasBlank(d) ? [`-# 티켓툴 양식을 못 읽었어요. 직접 적어 주세요. (${d.diag})`] : []),
         '-# 판매자 / 구매자는 아래 메뉴에서 이름을 검색해 고르면 바로 적용돼요.'
     ].join('\n');
     const sel = (cid, ph, id) => ({
@@ -618,12 +629,20 @@ async function setupTicket(channel) {
 
 // 이미 만든 패널의 빈 칸을 양식에서 다시 읽어 채우기. 채운 게 있으면 true
 async function fillFromForm(channel) {
-    if (!activePanelOf(channel.id)) return false;
+    const cur = activePanelOf(channel.id);
+    if (!cur || cur.d.extra) return false; // [추가 구매] 는 처음 양식과 다른 주문이라 안 채워요
     const f = await gatherFromChannel(channel);
     const p = activePanelOf(channel.id); // 읽는 동안 바뀌었을 수 있어서 다시 가져와요
-    if (!p || !f.formRead) return false;
+    if (!p) return false;
     const { id, d } = p;
-    let changed = false;
+    if (!f.formRead) {
+        d.diag = f.diag;
+        savePanel(id, d);
+        return false;
+    }
+    let changed = !d.formRead;
+    d.formRead = true;
+    d.diag = null;
     for (const k of ['item', 'count', 'price', 'roblox']) if (!d[k] && f[k] && !(k === 'item' && d.kind === 'robux')) { d[k] = f[k]; if (k === 'roblox') d.robloxBad = f.robloxBad; changed = true; }
     if (!changed) return false;
     await refreshPanel(channel, id, d);
@@ -787,7 +806,7 @@ async function handleInteraction(interaction) {
         const nd = {
             channelId: channel.id, buyerId: d.buyerId, sellerId: d.sellerId,
             kind: d.kindFixed ? d.kind : '', kindFixed: !!d.kindFixed,
-            item: d.kindFixed && d.kind === 'robux' ? '로벅스' : '', count: '', price: '', roblox: d.roblox
+            item: d.kindFixed && d.kind === 'robux' ? '로벅스' : '', count: '', price: '', roblox: d.roblox, extra: true
         };
         await sendPanel(channel, nd);
         return true;
@@ -805,6 +824,13 @@ async function handleInteraction(interaction) {
 
     // 구매로그 설정 → 나만 보이는 화면
     if (action === 'ttlog_edit') {
+        if (!d.done && !d.extra && hasBlank(d)) {
+            // 빈 칸이 있으면 누르는 순간 양식을 다시 읽어서 채워요
+            await interaction.deferReply({ flags: FLAG_EPHEMERAL });
+            await fillFromForm(channel).catch((e) => console.error('[티켓] 양식 다시 읽기 실패:', e.message));
+            await interaction.editReply({ flags: FLAG_V2, ...editPayload(panelId, getPanel(panelId) || d) });
+            return true;
+        }
         await interaction.reply({ flags: FLAG_V2 | FLAG_EPHEMERAL, ...(d.done ? donePayload(panelId, d) : editPayload(panelId, d)) });
         return true;
     }
