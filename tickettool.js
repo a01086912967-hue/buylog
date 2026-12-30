@@ -1,11 +1,11 @@
-// ==================== 티켓 구매로그 설정 패널 + 자동 질문 ====================
-// 1) 이름에 ticket / 티켓 이 들어간 채널이 열리면(티켓툴 포함) "구매로그 설정" 패널(컴포넌트 V2)을 띄워요.
-// 2) 이어서 봇이 구매자를 멘션하며 질문을 하나씩 해요 (로블록스 아이디, 수량, 상품 이름 등).
-//    구매자가 채팅으로 답하면 패널에 자동 저장돼요. 티켓툴 양식에 이미 적은 항목은 묻지 않아요.
+// ==================== 티켓 구매로그 (판매자 전용) ====================
+// 1) 이름에 ticket / 티켓 이 들어간 채널이 열리면(티켓툴 포함) 작은 [구매로그 설정] 버튼만 띄워요.
+//    구매자에게는 아무것도 묻지 않아요. 티켓툴 양식에 적은 내용을 읽어서 조용히 저장해요 (늦게 떠도 다시 읽어요).
+// 2) 판매자/관리자가 버튼을 누르면 본인에게만 보이는 화면이 떠요. (구매자가 누르면 안내만 나와요)
+//    거기서 판매자 · 구매자 · 상품 · 수량 · 금액 수정, 패스 계산, 지급완료를 해요.
 // 3) 판매자가 티켓에서 $가격 / $로벅스 를 쓰면 수량·금액이 자동으로 채워져요.
-// 4) [정보 수정] : 판매자/구매자는 선택 메뉴로 바로 변경, 상품·수량·금액은 버튼으로 수정
-//    [지급완료]  : /지급완료 명령어와 똑같이 구매로그 전송 (빈 칸이 있으면 빈 칸만 묻는 창이 떠요)
-//    [추가 구매] : 같은 티켓에서 또 구매할 때 새 패널 생성 + 구매 종류·질문 다시 (구매자·판매자·로블록스 아이디 유지)
+// 4) [지급완료]  : /지급완료 명령어와 똑같이 구매로그 전송 (빈 칸이 있으면 빈 칸만 묻는 창이 떠요)
+//    [추가 구매] : 같은 티켓에서 또 구매할 때 새 버튼 생성 (구매자·판매자·로블록스 아이디 유지)
 // 패널 정보는 data.json 에 저장되므로 Railway 재배포 후에도 그대로 이어져요.
 
 const {
@@ -24,6 +24,9 @@ const TICKET_TOOL_BOT_IDS = ['557628352828014614', '1506999581722804274'];
 const TICKET_NAME_RE = /ticket|티켓/i;               // 이 이름이 들어간 채널이 열리면 패널 생성
 const PANEL_WINDOW_MS = 5 * 60 * 1000;               // 채널이 만들어진 지 5분 안에만 패널 생성
 const COLLECT_DELAY_MS = 4000;                       // 티켓툴이 환영 메시지·양식 답변을 보낼 때까지 기다리기
+const FORM_RETRY = 4;                                // 양식이 아직 안 보이면 2초 간격으로 더 확인하는 횟수
+const FORM_RETRY_MS = 2000;
+const LATE_FORM_MS = 10 * 60 * 1000;                 // 티켓이 열리고 이 시간 안에 양식이 늦게 뜨면 그때 채우기
 // 채널 이름 / 카테고리 이름에 이 단어가 있으면 패널을 만들지 않아요 (문의 티켓 등)
 const SKIP_KEYWORDS = ['문의', '신고', '셀러', '지원', 'support', 'report', 'closed'];
 // 판매자 이름 → 디스코드 유저 ID 는 이제 /판매자설정 명령어로 관리해요 (ownerTools.js)
@@ -38,6 +41,8 @@ const FIELD_NAME = { buyer: '구매자 (디스코드 유저 ID)', kind: '종류'
 
 let deps = null; // { completePurchase, canUse, purchaseCode, sellerRoleId, lookupRoblox }
 const handled = new Set();     // 패널을 이미 만든(만드는 중인) 채널
+const settingUp = new Set();   // 지금 패널을 만드는 중인 채널
+const lateTimers = new Map();  // 늦게 뜬 양식 읽기 예약
 const busy = new Set();        // 지급완료 처리 중인 패널 (중복 클릭 방지)
 
 // ---------- 패널 데이터 저장 (data.json) ----------
@@ -82,8 +87,11 @@ function messageTexts(m) {
     return out.filter(Boolean);
 }
 
+// 코드 블록 언어 이름 (이것만 지워요. 아무 영어나 지우면 "```Builderman\n```" 같은 아이디 답이 사라져요)
+const LANG = '(?:(?:css|fix|yaml|yml|diff|ini|md|markdown|txt|text|ansi|js|json|py|html|xml|bash)\\n)?';
+const CODE_OPEN_RE = new RegExp('```' + LANG, 'gi');
 const clean = (v) => String(v || '')
-    .replace(/```(?:[a-z]+\n)?/gi, '')
+    .replace(CODE_OPEN_RE, '')
     .replace(/`/g, '')
     .replace(/\*\*|__|~~/g, '')
     .replace(/^\s*(?:#{1,3}\s|>\s?|-#\s|[-•]\s)/gm, '')
@@ -101,7 +109,7 @@ function extractQA(msgs) {
         for (const e of m.embeds) for (const f of e.fields || []) push(f.name, f.value);
         for (const t of messageTexts(m)) {
             let r;
-            const codeRe = /(?:^|\n)([^\n`]+?)\s*\n\s*```(?:[a-z]+\n)?([\s\S]*?)```/gi;
+            const codeRe = new RegExp('(?:^|\\n)([^\\n`]+?)\\s*\\n\\s*```' + LANG + '([\\s\\S]*?)```', 'gi');
             while ((r = codeRe.exec(t))) push(r[1], r[2]);
             const boldRe = /\*\*([^*\n]+)\*\*\s*\n\s*([^\n`*][^\n]*)/g;
             while ((r = boldRe.exec(t))) push(r[1], r[2]);
@@ -114,6 +122,7 @@ function extractQA(msgs) {
 
 function matchKey(q) {
     const s = q.toLowerCase().replace(/\s/g, '');
+    if (/지급.?방|방식|방법/.test(s)) return null; // "로벅스 지급방식" 을 수량으로 읽지 않게
     if (/로블|roblox|닉네임|닉|아이디|username|아바타/.test(s)) return 'roblox';
     if (/금액|가격|price|결제|얼마/.test(s)) return 'price';
     if (/수량|개수|갯수|몇|amount|qty|로벅스/.test(s)) return 'count';
@@ -164,9 +173,32 @@ function findSellerByName(text, sellers) {
     return best;
 }
 
+// 티켓툴이 보낸 메시지인지 (봇 이름을 바꿔 ID가 다른 티켓툴도 양식 임베드면 읽어요. 우리 봇 메시지는 제외)
+function isFormSource(m) {
+    if (!m.author || m.author.id === m.client.user.id) return false;
+    if (TICKET_TOOL_BOT_IDS.includes(m.author.id)) return true;
+    return !!m.author.bot && (m.embeds.length > 0 || (m.components || []).length > 0);
+}
+const isFormKey = (k) => k === 'roblox' || k === 'count' || k === 'item';
+
+// 양식 답을 쓸 수 있는 값으로 정리 (수량은 숫자로, 로블록스 아이디는 실제로 있는지 확인)
+async function normalizeAnswers(d) {
+    if (d.count) {
+        const v = parseCount(d.count);
+        d.count = v ? fmt(v) : '';
+    }
+    if (d.roblox) {
+        const r = await checkRoblox(d.roblox, d.kind === 'etc');
+        // 로블록스에 없는 아이디여도 적은 그대로 남겨서 판매자가 보고 고칠 수 있게 해요
+        d.robloxBad = !r.value;
+        d.roblox = r.value || firstNick(d.roblox);
+    }
+}
+
 async function gatherFromChannel(channel) {
-    const msgs = [...(await channel.messages.fetch({ limit: 25 })).values()]
-        .filter((m) => m.author && TICKET_TOOL_BOT_IDS.includes(m.author.id))
+    // 티켓 맨 처음 메시지부터 읽어요 (대화가 길어져도 양식을 찾을 수 있게)
+    const msgs = [...(await channel.messages.fetch({ after: channel.id, limit: 25, cache: false })).values()]
+        .filter(isFormSource)
         .sort((a, b) => a.createdTimestamp - b.createdTimestamp);
 
     const d = { channelId: channel.id, buyerId: null, sellerId: null, kind: null, item: '', count: '', price: '', roblox: '' };
@@ -174,6 +206,7 @@ async function gatherFromChannel(channel) {
     for (const [q, a] of extractQA(msgs)) {
         const key = matchKey(q);
         if (!key) continue;
+        if (isFormKey(key)) d.formRead = true;
         if (key === 'kind') { if (!d.kind) d.kind = parseKindInput(a); }
         else if (!d[key]) d[key] = a.slice(0, 200);
     }
@@ -202,7 +235,7 @@ async function gatherFromChannel(channel) {
     if (!d.buyerId && channel.topic) d.buyerId = (channel.topic.match(/(\d{17,20})/) || [])[1] || null;
 
     // 판매자: 카테고리 이름(/판매자설정 목록) → 티켓 이름 → 카테고리 이름(닉네임) → 티켓툴 메시지 내용
-    // 예: "라프" 카테고리에 열린 티켓 → 판매자 라프 (잘못 잡히면 [정보 수정]에서 바꾸면 돼요)
+    // 예: "라프" 카테고리에 열린 티켓 → 판매자 라프 (잘못 잡히면 [구매로그 설정]에서 바꾸면 돼요)
     const parentName = (channel.parent && channel.parent.name) || '';
     const nameSeller = ownerTools.findSeller(parentName) || ownerTools.findSeller(channel.name)
         || findSellerByName(channel.name, sellers) || findSellerByName(parentName, sellers) || findSellerByName(allText, sellers);
@@ -218,7 +251,8 @@ async function gatherFromChannel(channel) {
         if (categoryKind !== 'robux' && d.item === '로벅스') d.item = '';
     }
     if (!d.kind) d.kind = detectKind(channel.name) || detectKind(allText);
-    if (d.kind === 'robux' && !d.item) d.item = '로벅스';
+    if (d.kind === 'robux') d.item = '로벅스';
+    await normalizeAnswers(d);
 
     console.log(`[티켓] ${channel.name} 정보 읽기 → ${JSON.stringify(d)}`);
     return d;
@@ -231,15 +265,41 @@ const RBX_STOP = new Set(['roblox', 'id', 'nick', 'nickname', 'name', 'username'
     'hello', 'hey', 'hii', 'thanks', 'thank', 'thx', 'okay', 'yes', 'yeah', 'nope', 'lol', 'please', 'plz', 'wait', 'sorry']);
 
 // 문장 속에서 로블록스 아이디 후보 찾기 (예: "제 닉은 Builderman입니다" → Builderman)
-function robloxCandidates(t) {
+function robloxCandidates(t, inOrder = false) {
     const out = [];
-    for (const raw of String(t).match(/[A-Za-z0-9_]{3,20}/g) || []) {
+    for (const raw of String(t).match(/(?<![A-Za-z0-9_])[A-Za-z0-9_]{3,20}(?![A-Za-z0-9_])/g) || []) {
         const c = raw.replace(/^_+|_+$/g, '');
         if (!RBX_RE.test(c) || RBX_STOP.has(c.toLowerCase()) || out.includes(c)) continue;
         out.push(c);
     }
+    if (inOrder) return out; // 적은 순서 그대로
     // 글자가 들어간 것 먼저, 숫자만 있는 건 나중에
     return out.sort((a, b) => (/^\d+$/.test(a) ? 1 : 0) - (/^\d+$/.test(b) ? 1 : 0));
+}
+
+// 아이디 칸에 두 개 이상 적었으면 맨 앞 아이디만 (띄어쓰기 · 쉼표 · / 등으로 구분)
+// 예: "Builderman, Roblox123" → Builderman
+function firstNick(text) {
+    const t = String(text || '').trim();
+    if (!/[^A-Za-z0-9_]/.test(t)) return t;
+    return robloxCandidates(t, true)[0] || t;
+}
+
+// 로블록스 아이디 확인 → { value } 또는 { bad: 'format' | 'notfound' }
+// 여러 개를 적었으면 맨 앞 아이디부터 확인하고, 로블록스에 없는 아이디일 때만 다음 걸 봐요
+async function checkRoblox(text, allowNone, inOrder = true) {
+    const t = String(text || '').trim();
+    if (allowNone && /^(x|없음|없어요|없습니다)$/i.test(t)) return { value: 'X' };
+    const cands = robloxCandidates(t, inOrder).slice(0, 3);
+    if (!cands.length) return { bad: 'format' };
+    let apiDown = false;
+    for (const c of cands) {
+        const r = deps.lookupRoblox ? await deps.lookupRoblox(c).catch(() => null) : null;
+        if (r && r.status === 'ok') return { value: r.name || c };
+        if (!r || r.status === 'error') apiDown = true;
+    }
+    // 로블록스 서버 오류일 때만 형식이 맞는 아이디를 그대로 써요
+    return apiDown ? { value: cands[0] } : { bad: 'notfound' };
 }
 
 // 숫자 덩어리 해석: "2,400" "1.5만" "1만 5천" "천" "오천" "이만오천"
@@ -277,205 +337,7 @@ function parseCount(t) {
     return (cands.find((c) => c.unit) || cands[0]).v;
 }
 
-// ---------- 자동 질문 ----------
-// 티켓 종류별로 구매자에게 물어볼 항목 (순서대로)
-function questionKeys(d) {
-    if (d.kind === 'robux') return ['roblox', 'count'];
-    return ['item', 'count', 'roblox'];
-}
-const nextQuestion = (d) => questionKeys(d).find((k) => !d[k]) || null;
-
-function questionText(d, key, retry) {
-    if (retry === 'format') return '로블록스 아이디는 영어 · 숫자 · _ 로만 되어 있어요. 로블록스 프로필의 @ 뒤 아이디를 입력해 주세요.' + (d.kind === 'etc' ? ' (없으면 X)' : '');
-    if (retry === 'notfound') return '로블록스에 없는 아이디예요. 철자를 확인하고 다시 입력해 주세요.' + (d.kind === 'etc' ? ' (없으면 X)' : '');
-    if (retry === 'count') return '수량을 숫자로 입력해 주세요. (예: 1000)';
-    if (key === 'roblox') return d.kind === 'etc'
-        ? '로블록스 아이디를 입력해 주세요. (없으면 X)'
-        : '로블록스 아이디를 입력해 주세요. (디스플레이 이름 말고 @ 뒤 아이디)';
-    if (key === 'count') return d.kind === 'robux' ? '구매하실 로벅스 수량을 입력해 주세요. (예: 1000)' : '구매하실 수량을 입력해 주세요.';
-    if (key === 'item') return d.kind === 'ingame'
-        ? '구매하실 게임과 상품 이름을 입력해 주세요. (예: 블록스 피스 - 레오파드)'
-        : '구매하실 상품 이름을 입력해 주세요.';
-    return '';
-}
-
-const v2Text = (content, color = PANEL_COLOR) => ({
-    flags: FLAG_V2,
-    components: [{ type: 17, accent_color: color, components: [{ type: 10, content }] }]
-});
-
-async function sendQuestion(channel, d, key, retry = null, intro = false) {
-    d.asking = key;
-    await channel.send({
-        ...v2Text(`${intro ? '### 구매하기 전 몇 가지만 여쭤볼게요\n' : ''}<@${d.buyerId}> ${questionText(d, key, retry)}`),
-        allowedMentions: { users: [d.buyerId] }
-    });
-}
-
-// 다음 질문 보내기. 다 끝났으면 완료 안내. (d 를 바꾸므로 호출한 쪽에서 저장)
-async function askNext(channel, d, intro = false) {
-    const key = nextQuestion(d);
-    if (key) return sendQuestion(channel, d, key, null, intro);
-    d.asking = null;
-    d.asked = true;
-    await channel.send({
-        ...v2Text(`<@${d.buyerId}> 입력이 완료되었어요. 판매자가 확인 후 진행해 드릴게요.`, DONE_COLOR),
-        allowedMentions: { users: [d.buyerId] }
-    });
-}
-
-// 질문 전에 구매 종류 고르기 (로벅스 티켓을 인게임으로 여는 실수 방지)
-const KIND_PICK = [
-    { kind: 'robux', label: '로벅스', desc: '로벅스를 구매할 때' },
-    // 인게임 지급은 버튼에서 뺐어요 (인게임 티켓은 판매자가 [정보 수정]에서 종류를 바꿔주세요)
-    { kind: 'etc', label: '기타 상품 지급', desc: '로벅스 외 다른 상품을 구매할 때' }
-];
-function kindPickPayload(panelId, d) {
-    return {
-        flags: FLAG_V2,
-        components: [{
-            type: 17,
-            accent_color: PANEL_COLOR,
-            components: [
-                { type: 10, content: `### 구매 종류를 선택해 주세요\n<@${d.buyerId}> 맞는 종류를 골라야 구매로그가 정확하게 기록돼요.` },
-                { type: 14, divider: true, spacing: 1 },
-                { type: 10, content: KIND_PICK.map((k) => `**${k.label}**\n-# ${k.desc}`).join('\n') },
-                { type: 14, divider: true, spacing: 1 },
-                { type: 1, components: KIND_PICK.map((k, i) => ({ type: 2, style: i === 0 ? 1 : 2, label: k.label, custom_id: `ttlog_kind:${panelId}:${k.kind}` })) }
-            ]
-        }],
-        allowedMentions: { users: [d.buyerId] }
-    };
-}
-// 고른 뒤에는 한 줄로 깔끔하게
-const kindPickedPayload = (kind) => ({
-    components: [{ type: 17, accent_color: PANEL_COLOR, components: [{ type: 10, content: `**구매 종류** ${(KIND_PICK.find((k) => k.kind === kind) || { label: "선택 완료" }).label}` }] }],
-    allowedMentions: { parse: [] }
-});
-
-async function startQuestions(channel, panelId, d) {
-    d.asked = false;
-    // 카테고리로 종류가 정해진 티켓은 종류 선택 없이 바로 질문
-    if (d.kindFixed && d.kind) {
-        d.asking = null;
-        await askNext(channel, d, true);
-        savePanel(panelId, d);
-        return;
-    }
-    d.asking = 'pick';
-    await channel.send(kindPickPayload(panelId, d));
-    savePanel(panelId, d);
-}
-
-async function retryQuestion(channel, panelId, d, key, why) {
-    await sendQuestion(channel, d, key, why);
-    savePanel(panelId, d);
-    return true;
-}
-
-// ---------- 답이 아닌 잡담 거르기 ----------
-// 구매자가 "안녕하세요", "잠시만요", 멘션, 질문 등을 치면 답으로 안 받고 조용히 넘어가요 (봇이 다시 묻지 않아요)
-const GREET_TOKEN = /^(안녕\S*|안뇽\S*|하이\S*|ㅎㅇ|헬로\S*|hello|hi|hey|네+|넵|넹|예|ㅇㅇ|ㅇㅋ|오케이|ok|okay|감사\S*|ㄱㅅ|고마\S*|잠시만?\S*|잠깐\S*|기다\S*|대기\S*|수고\S*|ㅂㅂ|바이|ㅋ+|ㅎ+|[ㅠㅜ]+|[.!~,?]+)$/i;
-const CHATTER = /안녕|안뇽|하이|ㅎㅇ|잠시|잠깐|기다|대기|감사|고마|문의|궁금|언제|얼마|어떻게|가능|되나요|있나요|하나요|인가요|맞나요|왔어요|왔습니다|하러|하려|할게요|싶어요|주세요|해주|부탁|ㅋㅋ|ㅎㅎ/;
-function isMentionOrLink(t) {
-    return /<@[!&]?\d+>|<#\d+>|@everyone|@here|https?:\/\//i.test(t);
-}
-function isGreetingOnly(t) {
-    const tokens = t.split(/\s+/).filter(Boolean);
-    return tokens.length > 0 && tokens.every((w) => GREET_TOKEN.test(w));
-}
-const isQuestion = (t) => /[?？]\s*$/.test(t);
-const stripMentions = (t) => t.replace(/<@[!&]?\d+>|<#\d+>|https?:\/\/\S+/gi, ' ');
-
-// 구매자의 답변 처리
-// 반환: 'ok' (입력됨) | 'ignored' (잡담이라 무시) | 'retry' (한 번 다시 물어봄) | 'invalid' (관리자 입력이 틀림)
-// admin: 관리자 .inp 입력이면 true → 잡담 거르기 없이 바로 확인하고, 틀려도 구매자를 다시 부르지 않아요
-async function handleAnswer(message, panelId, d, text = null, admin = false) {
-    const key = d.asking;
-    const raw = String(text ?? message.content).trim().slice(0, 200);
-    if (!key || key === 'pick' || !raw) return 'ignored';
-    d.retried = d.retried || {};
-
-    // 구매자 메시지: 멘션·링크·인사만 있는 말은 무시
-    if (!admin && (isMentionOrLink(raw) && !stripMentions(raw).trim() || isGreetingOnly(raw))) return 'ignored';
-    const t = admin ? raw : stripMentions(raw).trim();
-
-    if (key === 'count') {
-        // 숫자가 없거나 질문이면 무시 (예: "안녕하세요", "얼마에요?")
-        if (!admin && isQuestion(t)) return 'ignored';
-        const v = parseCount(t);
-        if (!v) return admin ? 'invalid' : 'ignored';
-        d.count = fmt(v);
-    } else if (key === 'roblox') {
-        if (/^(x|없음|없어요|없습니다)$/i.test(t) && (admin || d.kind === 'etc')) {
-            d.roblox = 'X';
-        } else {
-            // 영어/숫자 아이디가 없는 말(한국어 문장 등)은 무시
-            const cands = robloxCandidates(t).slice(0, 3);
-            if (!cands.length) return admin ? 'invalid' : 'ignored';
-            let found = null, apiDown = false;
-            for (const c of cands) {
-                const r = deps.lookupRoblox ? await deps.lookupRoblox(c).catch(() => null) : null;
-                if (r && r.status === 'ok') { found = r.name || c; break; }
-                if (!r || r.status === 'error') apiDown = true;
-            }
-            // 로블록스 서버 오류일 때만 형식이 맞는 아이디를 그대로 저장
-            if (!found && apiDown) found = cands[0];
-            if (!found) {
-                if (admin) return 'invalid';
-                // 없는 아이디는 질문마다 딱 한 번만 다시 물어봐요 (그 뒤로는 조용히 무시)
-                if (d.retried.roblox) return 'ignored';
-                d.retried.roblox = true;
-                await retryQuestion(message.channel, panelId, d, key, 'notfound');
-                return 'retry';
-            }
-            d.roblox = found;
-        }
-    } else if (key === 'item') {
-        // 상품 이름: 질문·인사·부탁 같은 말은 무시
-        if (!admin && (isQuestion(t) || CHATTER.test(t) || t.length < 2)) return 'ignored';
-        d.item = t;
-    }
-
-    await askNext(message.channel, d);
-    await refreshPanel(message.channel, panelId, d);
-    return 'ok';
-}
-
-// ---------- 관리자 대신 입력 (.inp) ----------
-const noteReply = (message, content) =>
-    message.reply({ ...v2Text(content), allowedMentions: { parse: [] } }).catch(() => {});
-
-async function adminInput(message, panelId, d, text) {
-    if (!text) return noteReply(message, '`.inp (입력할 내용)` 처럼 써주세요. 예: `.inp Builderman`');
-    if (!d.buyerId) return noteReply(message, '아직 구매자가 없어요. [정보 수정]에서 구매자를 먼저 골라주세요.');
-
-    // 종류 선택 중이면: .inp 로벅스 / .inp 기타
-    if (d.asking === 'pick') {
-        const k = detectKind(text);
-        if (!k) return noteReply(message, '종류는 `.inp 로벅스` / `.inp 인게임` / `.inp 기타` 로 입력해 주세요.');
-        d.kind = k;
-        if (k === 'robux') d.item = '로벅스';
-        else if (d.item === '로벅스') d.item = '';
-        d.asking = null;
-        await message.react('✅').catch(() => {});
-        await message.channel.send({ ...kindPickedPayload(k), flags: FLAG_V2 });
-        await askNext(message.channel, d);
-        await refreshPanel(message.channel, panelId, d);
-        return;
-    }
-
-    if (!d.asking) return noteReply(message, '지금 받을 질문이 없어요. 내용을 고치려면 패널의 [정보 수정]을 써주세요.');
-
-    const res = await handleAnswer(message, panelId, d, text, true);
-    if (res === 'ok') return message.react('✅').catch(() => {});
-    // 틀리면 관리자에게만 알려줘요 (구매자는 다시 부르지 않음)
-    const why = {
-        roblox: '로블록스에 없는 아이디예요. 철자를 확인해 주세요. (없으면 `.inp X`)',
-        count: '수량을 숫자로 입력해 주세요. 예: `.inp 1000`'
-    }[d.asking] || '입력하지 못했어요.';
-    return noteReply(message, why);
-}
+const hasBlank = (d) => ['item', 'count', 'roblox'].some((k) => !d[k]);
 
 // ---------- 티켓 대화에서 자동으로 채우기 ($가격 / $로벅스 / 금액) ----------
 function scanStaffMessage(d, t) {
@@ -514,41 +376,19 @@ async function onChatMessage(message) {
     const t = String(message.content || '').trim();
     const staff = message.member ? deps.canUse(message.member) : false;
 
-    // 구매자를 못 찾았던 티켓: 처음 말한 (판매자가 아닌) 사람을 구매자로 잡고 질문 시작
+    // 구매자를 못 찾았던 티켓: 처음 말한 (판매자가 아닌) 사람을 구매자로 저장
     if (!d.buyerId && !staff) {
         d.buyerId = message.author.id;
         await refreshPanel(message.channel, id, d);
-        await startQuestions(message.channel, id, d);
         return;
     }
 
-    // 관리자 대신 입력: .inp (답) → 구매자가 답한 것처럼 지금 질문에 입력돼요
-    const inp = t.match(/^\.inp(?:\s+([\s\S]*))?$/i);
-    if (inp && deps.isAdmin(message.member)) {
-        await adminInput(message, id, d, (inp[1] || '').trim());
-        return;
-    }
-
-    if (message.author.id === d.buyerId && d.asking) {
-        const res = await handleAnswer(message, id, d);
-        if (res !== 'ignored') return;
-        // 답이 아닌 말이어도 금액("12,000원 입금했어요")은 읽어요
-    }
     if (staff && scanStaffMessage(d, t)) return refreshPanel(message.channel, id, d);
     if ((staff || message.author.id === d.buyerId) && scanPrice(d, t)) return refreshPanel(message.channel, id, d);
 }
 
 // ---------- 화면 (컴포넌트 V2) ----------
 const mention = (id) => (id ? `<@${id}>` : '미지정');
-
-async function avatarUrl(client, userId) {
-    try {
-        const u = await client.users.fetch(userId);
-        return u.displayAvatarURL({ extension: 'png', size: 256 });
-    } catch (e) {
-        return null;
-    }
-}
 
 function summaryLine(d) {
     const parts = [
@@ -561,46 +401,50 @@ function summaryLine(d) {
     return `-# ${parts.join(' · ')}`;
 }
 
-async function panelPayload(client, d) {
-    const done = !!d.done;
-    const lines = done
-        ? ['### 구매로그 전송 완료', `구매자 ${mention(d.buyerId)} · 판매자 ${mention(d.sellerId)}`, summaryLine(d),
-            `-# ${d.code ? `구매 ID ${d.code} · ` : ''}처리 ${mention(d.by)}`]
-        : ['### 구매로그 설정', `구매자 ${mention(d.buyerId)} · 판매자 ${mention(d.sellerId)}`, summaryLine(d)];
-    const text = { type: 10, content: lines.join('\n') };
-    const avatar = d.buyerId ? await avatarUrl(client, d.buyerId) : null;
-    const head = avatar ? { type: 9, components: [text], accessory: { type: 11, media: { url: avatar } } } : text;
-
-    const buttons = done
-        ? [
-            { type: 2, style: 2, label: '구매로그 수정', custom_id: 'ttlog_fix' },
-            { type: 2, style: 1, label: '추가 구매', custom_id: 'ttlog_more' }
-        ]
-        : [
-            { type: 2, style: 2, label: '정보 수정', custom_id: 'ttlog_edit' },
-            ...(d.kind === 'robux' ? [{ type: 2, style: 2, label: '패스 계산', custom_id: 'ttlog_pass' }] : []),
-            { type: 2, style: 3, label: '지급완료', custom_id: 'ttlog_done' }
-        ];
-
+// 티켓에 보이는 것: 버튼 하나만 (주문 내용은 판매자가 눌렀을 때만 보여요)
+function panelPayload(d) {
     return {
         components: [{
             type: 17,
-            accent_color: done ? DONE_COLOR : PANEL_COLOR,
-            components: [head, { type: 14, divider: true, spacing: 1 }, { type: 1, components: buttons }]
+            accent_color: d.done ? DONE_COLOR : PANEL_COLOR,
+            components: [{
+                type: 9,
+                components: [{ type: 10, content: d.done ? '**구매로그 전송 완료**\n-# 판매자 전용' : '**구매로그**\n-# 판매자 전용' }],
+                accessory: { type: 2, style: 2, label: d.done ? '열기' : '구매로그 설정', custom_id: 'ttlog_edit' }
+            }]
         }],
         allowedMentions: { parse: [] }
     };
 }
 
-// [정보 수정] 눌렀을 때 나만 보이는 화면: 판매자/구매자는 선택 메뉴로 바로, 나머지는 버튼으로
+// 지급완료된 뒤 판매자에게만 보이는 화면
+function donePayload(panelId, d) {
+    return {
+        components: [{
+            type: 17,
+            accent_color: DONE_COLOR,
+            components: [
+                { type: 10, content: ['### 구매로그 전송 완료', `구매자 ${mention(d.buyerId)} · 판매자 ${mention(d.sellerId)}`, summaryLine(d), `-# ${d.code ? `구매 ID ${d.code} · ` : ''}처리 ${mention(d.by)}`].join('\n') },
+                { type: 14, divider: true, spacing: 1 },
+                { type: 1, components: [
+                    { type: 2, style: 2, label: '구매로그 수정', custom_id: `ttlog_fix:${panelId}` },
+                    { type: 2, style: 1, label: '추가 구매', custom_id: `ttlog_more:${panelId}` }
+                ] }
+            ]
+        }],
+        allowedMentions: { parse: [] }
+    };
+}
+
+// [구매로그 설정] 눌렀을 때 판매자 본인에게만 보이는 화면: 확인 · 수정 · 지급완료를 여기서 다 해요
 function editPayload(panelId, d) {
     const body = [
-        '### 구매로그 정보 수정',
+        '### 구매로그 설정',
         `**종류** ${d.kind ? KIND_LABEL[d.kind] : '미정'}`,
         `**상품** ${d.item || '미입력'}`,
         `**수량** ${d.count || '미입력'}`,
         `**금액** ${d.price || '미입력'}`,
-        `**로블록스 아이디** ${d.roblox || '미입력'}`,
+        `**로블록스 아이디** ${d.roblox || '미입력'}${d.roblox && d.robloxBad ? ' (로블록스에 없는 아이디예요)' : ''}`,
         '-# 판매자 / 구매자는 아래 메뉴에서 이름을 검색해 고르면 바로 적용돼요.'
     ].join('\n');
     const sel = (cid, ph, id) => ({
@@ -622,7 +466,11 @@ function editPayload(panelId, d) {
                 { type: 10, content: '**구매자**' },
                 sel('ttlog_buyer', '구매자 선택', d.buyerId),
                 { type: 14, divider: true, spacing: 1 },
-                { type: 1, components: [{ type: 2, style: 1, label: '상품 · 수량 · 금액 수정', custom_id: `ttlog_info:${panelId}` }] }
+                { type: 1, components: [
+                    { type: 2, style: 1, label: '내용 수정', custom_id: `ttlog_info:${panelId}` },
+                    ...(d.kind === 'robux' ? [{ type: 2, style: 2, label: '패스 계산', custom_id: `ttlog_pass:${panelId}` }] : []),
+                    { type: 2, style: 3, label: '지급완료', custom_id: `ttlog_done:${panelId}` }
+                ] }
             ]
         }],
         allowedMentions: { parse: [] }
@@ -725,7 +573,7 @@ function passModal(panelId) {
 
 // ---------- 패널 생성 / 갱신 ----------
 async function sendPanel(channel, d) {
-    const msg = await channel.send({ flags: FLAG_V2, ...(await panelPayload(channel.client, d)) });
+    const msg = await channel.send({ flags: FLAG_V2, ...panelPayload(d) });
     savePanel(msg.id, d);
     return msg;
 }
@@ -733,7 +581,7 @@ async function sendPanel(channel, d) {
 async function refreshPanel(channel, panelId, d) {
     savePanel(panelId, d);
     const msg = await channel.messages.fetch(panelId).catch(() => null);
-    if (msg) await msg.edit(await panelPayload(channel.client, d)).catch((e) => console.error('[티켓] 패널 수정 실패:', e.message));
+    if (msg) await msg.edit(panelPayload(d)).catch((e) => console.error('[티켓] 패널 수정 실패:', e.message));
 }
 
 function shouldSkip(channel) {
@@ -746,23 +594,58 @@ async function setupTicket(channel) {
     if (!channel.createdTimestamp || Date.now() - channel.createdTimestamp > PANEL_WINDOW_MS) return;
     if (shouldSkip(channel)) return;
     handled.add(channel.id);
+    settingUp.add(channel.id);
 
     await new Promise((r) => setTimeout(r, COLLECT_DELAY_MS));
     try {
         // 재시작 직후 등으로 이미 패널이 있으면 다시 만들지 않기
         if (Object.values(allPanels()).some((p) => p.channelId === channel.id)) return;
-        const d = await gatherFromChannel(channel);
-        const msg = await sendPanel(channel, d);
-        if (d.buyerId) await startQuestions(channel, msg.id, d);
-        // 구매자를 못 찾았으면 처음 채팅한 사람을 구매자로 잡고 그때 질문을 시작해요
+        let d = await gatherFromChannel(channel);
+        // 티켓툴이 느려서 양식이 아직 안 떴으면 조금 더 기다려요
+        for (let i = 0; i < FORM_RETRY && !d.formRead; i++) {
+            await new Promise((r) => setTimeout(r, FORM_RETRY_MS));
+            d = await gatherFromChannel(channel);
+        }
+        await sendPanel(channel, d);
+        // 구매자를 못 찾았으면 처음 채팅한 사람을 구매자로 저장해요 (onChatMessage)
     } catch (e) {
         handled.delete(channel.id);
         console.error('[티켓] 구매로그 패널 생성 실패:', e.message);
+    } finally {
+        settingUp.delete(channel.id);
     }
 }
 
+// 이미 만든 패널의 빈 칸을 양식에서 다시 읽어 채우기. 채운 게 있으면 true
+async function fillFromForm(channel) {
+    if (!activePanelOf(channel.id)) return false;
+    const f = await gatherFromChannel(channel);
+    const p = activePanelOf(channel.id); // 읽는 동안 바뀌었을 수 있어서 다시 가져와요
+    if (!p || !f.formRead) return false;
+    const { id, d } = p;
+    let changed = false;
+    for (const k of ['item', 'count', 'price', 'roblox']) if (!d[k] && f[k] && !(k === 'item' && d.kind === 'robux')) { d[k] = f[k]; if (k === 'roblox') d.robloxBad = f.robloxBad; changed = true; }
+    if (!changed) return false;
+    await refreshPanel(channel, id, d);
+    return true;
+}
+
+// 티켓툴 메시지가 늦게 오거나 나중에 수정됐을 때 (2초 모았다가 한 번만 읽어요)
+function onFormMessage(message) {
+    const ch = message.channel;
+    if (!message.guild || !ch || !ch.createdTimestamp || Date.now() - ch.createdTimestamp > LATE_FORM_MS) return;
+    if (!handled.has(ch.id) || !isFormSource(message)) return;
+    clearTimeout(lateTimers.get(ch.id));
+    const run = () => {
+        if (settingUp.has(ch.id)) return void lateTimers.set(ch.id, setTimeout(run, 2000));
+        lateTimers.delete(ch.id);
+        fillFromForm(ch).catch((e) => console.error('[티켓] 양식 다시 읽기 실패:', e.message));
+    };
+    lateTimers.set(ch.id, setTimeout(run, 2000));
+}
+
 // ---------- 이미 열려 있던 티켓에 패널 보내기 (/티켓패널복구) ----------
-// 봇이 꺼져 있거나 고장 났을 때 열린 티켓 중, 아직 패널이 없는 티켓에만 패널 + 질문을 보내요.
+// 봇이 꺼져 있거나 고장 났을 때 열린 티켓 중, 아직 패널이 없는 티켓에만 보내요.
 // 건너뛰는 티켓: 이미 패널이 있음 / 이미 /지급완료 처리됨 / 닫힌·문의 티켓
 const hasPanelMessage = (msgs, botId) => msgs.some((m) => m.author.id === botId &&
     JSON.stringify((m.components || []).map((c) => (typeof c.toJSON === 'function' ? c.toJSON() : c))).includes('ttlog_'));
@@ -770,7 +653,7 @@ const hasDoneMessage = (msgs, botId) => msgs.some((m) => m.author.id === botId &
     m.embeds.some((e) => String(e.description || '').includes('정상적으로 지급')));
 
 async function recoverPanels(guild) {
-    const result = { sent: [], hasPanel: 0, done: 0, failed: 0 };
+    const result = { sent: [], filled: [], hasPanel: 0, done: 0, failed: 0 };
     const botId = guild.client.user.id;
     const stored = new Set(Object.values(allPanels()).map((p) => p.channelId));
     const candidates = [...guild.channels.cache.values()].filter((ch) =>
@@ -778,7 +661,13 @@ async function recoverPanels(guild) {
         (TICKET_NAME_RE.test(ch.name) || (ch.parent && detectKind(ch.parent.name))));
 
     for (const ch of candidates) {
-        if (stored.has(ch.id) || handled.has(ch.id)) { result.hasPanel++; continue; }
+        if (stored.has(ch.id) || handled.has(ch.id)) {
+            result.hasPanel++;
+            // 패널은 있는데 빈 칸이 있으면 양식을 다시 읽어서 조용히 채워요
+            const p = activePanelOf(ch.id);
+            if (p && hasBlank(p.d) && await fillFromForm(ch).catch(() => false)) result.filled.push(ch.id);
+            continue;
+        }
         const msgs = [...(await ch.messages.fetch({ limit: 50 }).catch(() => new Map())).values()];
         // 이름에 ticket 이 없는 채널은 티켓툴이 연 티켓일 때만 (카테고리 안의 안내 채널 등 제외)
         if (!TICKET_NAME_RE.test(ch.name) && !msgs.some((m) => TICKET_TOOL_BOT_IDS.includes(m.author.id))) continue;
@@ -788,8 +677,7 @@ async function recoverPanels(guild) {
         handled.add(ch.id);
         try {
             const d = await gatherFromChannel(ch);
-            const msg = await sendPanel(ch, d);
-            if (d.buyerId) await startQuestions(ch, msg.id, d);
+            await sendPanel(ch, d);
             result.sent.push(ch.id);
         } catch (e) {
             handled.delete(ch.id);
@@ -830,7 +718,6 @@ async function finishPurchase(interaction, channel, panelId, d) {
 
         Object.assign(d, {
             done: true,
-            asking: null,
             sellerId: d.sellerId || seller.id,
             by: interaction.user.id,
             code: res.purchaseId ? deps.purchaseCode(res.purchaseId) : null
@@ -858,28 +745,18 @@ async function handleInteraction(interaction) {
     const panelId = ref || (interaction.message && interaction.message.id);
     const d = getPanel(panelId);
 
-    // 구매 종류 선택 (구매자 또는 판매자/관리자)
-    if (action === 'ttlog_kind') {
-        if (!d || d.done || d.asking !== 'pick') {
-            await interaction.update(kindPickedPayload(d && d.kind && KIND_LABEL[d.kind] ? d.kind : extra)).catch(() => {});
-            return true;
-        }
-        if (!staff && interaction.user.id !== d.buyerId) {
-            await interaction.reply(eph('이 티켓의 구매자만 선택할 수 있어요.')).catch(() => {});
-            return true;
-        }
-        if (!KIND_LABEL[extra]) return true;
-        d.kind = extra;
-        if (extra === 'robux') d.item = '로벅스';
-        else if (d.item === '로벅스') d.item = '';
-        d.asking = null;
-        await interaction.update(kindPickedPayload(extra));
-        await askNext(interaction.channel, d);
-        await refreshPanel(interaction.channel, panelId, d);
+    // 예전 질문 메시지에 남아 있는 버튼 (이제 구매자에게 묻지 않아요)
+    if (action === 'ttlog_kind' || action === 'ttlog_ans') {
+        await interaction.reply(eph('이제 입력하지 않아도 돼요. 판매자가 확인 후 진행해 드릴게요.')).catch(() => {});
         return true;
     }
 
-    // 패스 계산 (구매자도 사용 가능, 나만 보이게)
+    if (!staff) {
+        await interaction.reply(eph('판매자만 볼 수 있어요. 판매자가 확인 후 진행해 드릴게요.')).catch(() => {});
+        return true;
+    }
+
+    // 패스 계산 (나만 보이게)
     if (action === 'ttlog_pass') {
         const want = d && d.count ? Math.round(num(d.count)) : null;
         await interaction.reply({ flags: FLAG_V2 | FLAG_EPHEMERAL, ...passPayload(panelId, { want: want > 0 ? want : null }) });
@@ -898,27 +775,21 @@ async function handleInteraction(interaction) {
         return true;
     }
 
-    if (!staff) {
-        await interaction.reply(eph('판매자 또는 관리자만 사용할 수 있어요.')).catch(() => {});
-        return true;
-    }
     if (!d) {
         await interaction.reply(eph('패널 정보를 찾을 수 없어요. 예전 버전 패널이면 /지급완료 명령어를 사용해 주세요.')).catch(() => {});
         return true;
     }
     const channel = interaction.channel;
 
-    // 추가 구매 (같은 티켓에서 또 구매) → 새 패널 + 처음처럼 구매 종류 · 질문을 다시 해요
-    // (구매자 · 판매자 · 로블록스 아이디는 그대로라서 아이디는 다시 묻지 않아요)
+    // 추가 구매 (같은 티켓에서 또 구매) → 새 버튼 (구매자 · 판매자 · 로블록스 아이디는 그대로)
     if (action === 'ttlog_more') {
         await interaction.deferUpdate();
         const nd = {
             channelId: channel.id, buyerId: d.buyerId, sellerId: d.sellerId,
             kind: d.kindFixed ? d.kind : '', kindFixed: !!d.kindFixed,
-            item: d.kindFixed && d.kind === 'robux' ? '로벅스' : '', count: '', price: '', roblox: d.roblox, asked: false
+            item: d.kindFixed && d.kind === 'robux' ? '로벅스' : '', count: '', price: '', roblox: d.roblox
         };
-        const msg = await sendPanel(channel, nd);
-        if (nd.buyerId) await startQuestions(channel, msg.id, nd);
+        await sendPanel(channel, nd);
         return true;
     }
 
@@ -932,14 +803,14 @@ async function handleInteraction(interaction) {
         return true;
     }
 
-    if (d.done) {
-        await interaction.reply(eph('이미 지급완료 처리된 패널이에요. 추가 구매는 [추가 구매] 를 눌러주세요.')).catch(() => {});
+    // 구매로그 설정 → 나만 보이는 화면
+    if (action === 'ttlog_edit') {
+        await interaction.reply({ flags: FLAG_V2 | FLAG_EPHEMERAL, ...(d.done ? donePayload(panelId, d) : editPayload(panelId, d)) });
         return true;
     }
 
-    // 정보 수정 → 나만 보이는 수정 화면
-    if (action === 'ttlog_edit') {
-        await interaction.reply({ flags: FLAG_V2 | FLAG_EPHEMERAL, ...editPayload(panelId, d) });
+    if (d.done) {
+        await interaction.reply(eph('이미 지급완료 처리된 패널이에요. 추가 구매는 [열기] → [추가 구매] 를 눌러주세요.')).catch(() => {});
         return true;
     }
 
@@ -950,13 +821,10 @@ async function handleInteraction(interaction) {
             await interaction.reply(eph('봇은 선택할 수 없어요.'));
             return true;
         }
-        const buyerChanged = action === 'ttlog_buyer' && d.buyerId !== u.id;
         if (action === 'ttlog_seller') d.sellerId = u.id;
         if (action === 'ttlog_buyer') d.buyerId = u.id;
         await interaction.update(editPayload(panelId, d));
         await refreshPanel(channel, panelId, d);
-        // 구매자가 바뀌었고 아직 질문이 안 끝났으면 새 구매자에게 질문
-        if (buyerChanged && !d.asked) await startQuestions(channel, panelId, d);
         return true;
     }
 
@@ -971,7 +839,9 @@ async function handleInteraction(interaction) {
         d.item = v('item');
         d.count = v('count');
         d.price = v('price');
-        d.roblox = v('roblox');
+        const nick = firstNick(v('roblox'));
+        if (nick !== d.roblox) d.robloxBad = false;
+        d.roblox = nick;
         if (interaction.message) await interaction.update(editPayload(panelId, d));
         else await interaction.deferUpdate();
         await refreshPanel(channel, panelId, d);
@@ -1000,7 +870,7 @@ async function handleInteraction(interaction) {
             if (!v) continue;
             if (k === 'kind') d.kind = parseKindInput(v);
             else if (k === 'buyer') d.buyerId = (v.match(/\d{15,25}/) || [])[0] || d.buyerId;
-            else d[k] = v;
+            else d[k] = k === 'roblox' ? firstNick(v) : v;
         }
         if (d.kind === 'robux' && !d.item) d.item = '로벅스';
         const miss = missingForDone(d);
@@ -1019,7 +889,7 @@ async function handleInteraction(interaction) {
     }
 
     // 예전 버전 패널의 버튼 (구매로그 확인 / 구매 정보 입력 등)
-    await interaction.reply(eph('예전 버전 버튼이에요. [정보 수정] 을 사용해 주세요.')).catch(() => {});
+    await interaction.reply(eph('예전 버전 버튼이에요. [구매로그 설정] 을 사용해 주세요.')).catch(() => {});
     return true;
 }
 
@@ -1035,11 +905,15 @@ function init(client, d) {
         // 티켓 이름이 ticket 이 아니어도(예: "라프-0012") 티켓툴이 연 티켓이면 패널 생성
         if (message.author && TICKET_TOOL_BOT_IDS.includes(message.author.id)) {
             setupTicket(message.channel).catch((e) => console.error('[티켓] 오류:', e.message));
+            onFormMessage(message);
+        } else if (message.author && message.author.bot) {
+            onFormMessage(message);
         } else {
             onChatMessage(message).catch((e) => console.error('[티켓] 대화 읽기 오류:', e.message));
         }
     });
+    client.on('messageUpdate', (_, message) => { if (message.author && message.author.bot) onFormMessage(message); });
     client.on('channelDelete', (ch) => handled.delete(ch.id));
 }
 
-module.exports = { init, handleInteraction, isTicketToolChannel, recoverPanels };
+module.exports = { firstNick, init, handleInteraction, isTicketToolChannel, recoverPanels };

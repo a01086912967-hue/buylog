@@ -285,7 +285,7 @@ async function deletePurchaseLogMessage(guild, p) {
 // fallbackDiscord: true 면 로블록스 아이디를 못 찾았을 때 멈추지 않고 디스코드 프로필로 전송 (티켓툴 패널용)
 async function completePurchase({ guild, channel, buyer, kind, item, count, price, robloxInput, seller, fallbackDiscord = false }) {
     const warns = [];
-    robloxInput = String(robloxInput || '').trim();
+    robloxInput = tickettool.firstNick(robloxInput); // 두 개 적었으면 앞 아이디로
 
     // 1) 로블록스 아이디 확인 (/지급완료 는 없는 아이디면 아무것도 처리하지 않음)
     let skipRoblox = !robloxInput || robloxInput.toLowerCase() === 'x'; // X 입력 시 로블록스 없이 디스코드 프사만
@@ -565,7 +565,6 @@ client.once('ready', async () => {
         deleteMsg: deletePurchaseLogMessage
     });
     tickettool.init(client, {
-        isAdmin: (member) => !!member && isAdmin(member), // .inp 대신 입력 (관리자만)
         openPurchaseEditor: (interaction, code) => purchaseEdit.openById(interaction, code),
         completePurchase,
         purchaseCode: (id) => store.purchaseCode(id),
@@ -1015,7 +1014,7 @@ client.on('interactionCreate', async interaction => {
         try {
             const r = await tickettool.recoverPanels(interaction.guild);
             const list = r.sent.length ? r.sent.map((id) => `<#${id}>`).join(' ') : '없음';
-            const text = `**티켓 패널 복구 완료**\n패널 보냄 ${r.sent.length}개: ${list}\n` +
+            const text = `**티켓 패널 복구 완료**\n패널 보냄 ${r.sent.length}개: ${list}\n빈 칸 채움 ${r.filled.length}개${r.filled.length ? `: ${r.filled.map((id) => `<#${id}>`).join(' ')}` : ''}\n` +
                 `-# 건너뜀: 이미 패널 있음 ${r.hasPanel}개 · 이미 지급완료 ${r.done}개${r.failed ? ` · 실패 ${r.failed}개` : ''}`;
             return interaction.editReply({ content: text.length > 1900 ? `${text.slice(0, 1880)}…` : text });
         } catch (e) {
