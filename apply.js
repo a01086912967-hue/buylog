@@ -4,7 +4,7 @@
 // - 올린 파일은 서버 디스크에 AES-256 으로 암호화해서 저장하고, 관리자만 열어볼 수 있어요.
 // - 신청할 때 접속 IP·기기 정보·동의 시각을 함께 기록해요.
 // - 거절된 신청은 30일 뒤 자동 파기, 신청자가 철회하면 즉시 파기돼요.
-// - 가족관계증명서·납세증명서는 진행자 기간 동안만 보관해요.
+// - 토스 내정보 이중창 인증 자료는 진행자 기간 동안만 보관해요.
 //   거절하면 바로 파기, 승인할 때 정한 진행자 기간이 끝나면 신청 정보 전체를 자동 파기해요.
 // - 모집 기간(항상 열기 / 닫기 / 기간 지정)은 대시보드 > 진행자 신청 관리에서 정해요.
 //
@@ -34,8 +34,11 @@ function sellerInfo() {
         return null;
     }
 }
-const KINDS = { phone: '전화번호 인증', bank: '계좌 인증', family: '가족관계증명서', tax: '납세증명서' };
-const DOC_KINDS = ['family', 'tax']; // 서류: 진행자 기간 동안만 보관
+const KINDS = { phone: '전화번호 인증', bank: '계좌 인증', toss: '토스 내정보 이중창' };
+// 예전에 받던 서류. 이제 새로 받지 않고, 이미 받은 신청의 열람·파기에만 써요.
+const OLD_KINDS = { family: '가족관계증명서', tax: '납세증명서' };
+const ALL_KINDS = { ...KINDS, ...OLD_KINDS };
+const PURGE_FIRST = ['toss', ...Object.keys(OLD_KINDS)]; // 거절하면 바로 파기하는 자료
 const RECRUIT = path.join(DIR, 'recruit.json');
 const DAY = 24 * 60 * 60 * 1000;
 const CATS = { robux: '로벅스', ingame: '인게임 상품', etc: '기타' };
@@ -104,9 +107,9 @@ process.on('exit', () => {
 });
 
 const filePath = (app, kind) => path.join(FILES, `${app.id}-${kind}.enc`);
-// 서류만 먼저 파기 (거절했을 때)
+// 토스 내정보(+예전 서류)만 먼저 파기 (거절했을 때)
 function purgeDocs(app) {
-    for (const k of DOC_KINDS) {
+    for (const k of PURGE_FIRST) {
         fs.rmSync(filePath(app, k), { force: true });
         if (app.files[k]) app.files[k] = null;
     }
@@ -162,7 +165,7 @@ const closedMsg = () => {
     return '지금은 진행자 모집 기간이 아니에요.';
 };
 function removeApp(app) {
-    for (const k of Object.keys(KINDS)) fs.rmSync(filePath(app, k), { force: true });
+    for (const k of Object.keys(ALL_KINDS)) fs.rmSync(filePath(app, k), { force: true });
     apps = apps.filter((a) => a !== app);
     save();
 }
@@ -253,7 +256,7 @@ function selfView(a) {
         reviewedTs: a.reviewedTs || null,
         purgeTs: purgeTsOf(a),
         sellerUntil: a.sellerUntil || null,
-        files: Object.fromEntries(Object.keys(KINDS).map((k) => [k, a.files[k] ? { mime: a.files[k].mime, size: a.files[k].size } : null])),
+        files: Object.fromEntries(Object.keys(ALL_KINDS).map((k) => [k, a.files[k] ? { mime: a.files[k].mime, size: a.files[k].size } : null])),
     };
 }
 function adminView(a, full) {
@@ -270,7 +273,7 @@ function adminView(a, full) {
         categories: a.categories,
         reviewedTs: a.reviewedTs || null,
         sellerUntil: a.sellerUntil || null,
-        docs: DOC_KINDS.every((k) => a.files[k]),
+        docs: !!a.files.toss || Object.keys(OLD_KINDS).every((k) => a.files[k]),
     };
     if (!full) return base;
     return {
@@ -286,7 +289,7 @@ function adminView(a, full) {
         reviewNote: a.reviewNote || '',
         reviewedBy: a.reviewedBy || null,
         purgeTs: purgeTsOf(a),
-        files: Object.fromEntries(Object.keys(KINDS).map((k) => [k, a.files[k] ? { mime: a.files[k].mime, size: a.files[k].size, name: a.files[k].name, serial: a.files[k].serial || '' } : null])),
+        files: Object.fromEntries(Object.keys(ALL_KINDS).map((k) => [k, a.files[k] ? { mime: a.files[k].mime, size: a.files[k].size, name: a.files[k].name, serial: a.files[k].serial || '' } : null])),
     };
 }
 
@@ -328,9 +331,8 @@ function handleUpload(req, res, account, kind, ctx) {
             send(res, code, { error: msg }, { Connection: 'close' });
             resolve();
         };
-        const isDoc = DOC_KINDS.includes(kind);
-        const badType = isDoc ? '사진(JPG·PNG·WEBP·HEIC) 또는 PDF 파일만 올릴 수 있어요.' : '사진(JPG·PNG·WEBP·HEIC) 또는 영상(MP4·MOV·WEBM)만 올릴 수 있어요.';
-        const okType = (t) => t && (isDoc ? !t[0].startsWith('video') : t[0] !== 'application/pdf');
+        const badType = '사진(JPG·PNG·WEBP·HEIC) 또는 영상(MP4·MOV·WEBM)만 올릴 수 있어요.';
+        const okType = (t) => t && t[0] !== 'application/pdf';
         req.on('data', (c) => {
             if (done) return;
             size += c.length;
@@ -388,7 +390,7 @@ async function handleUser(req, res, p, account, ctx) {
 
     if (req.method === 'POST' && p === '/api/apply/upload') {
         const kind = new URL(req.url, 'http://x').searchParams.get('kind');
-        if (!KINDS[kind]) return send(res, 400, { error: '잘못된 요청이에요.' });
+        if (!Object.hasOwn(KINDS, kind)) return send(res, 400, { error: '잘못된 요청이에요.' });
         if (!account.discordId) return send(res, 403, { error: '디스코드 계정을 먼저 연결해 주세요.' });
         if (activeOf(account.id)) return send(res, 409, { error: '이미 신청한 내역이 있어요.' });
         if (!isOpen()) return send(res, 403, { error: closedMsg() });
@@ -436,20 +438,14 @@ async function handleUser(req, res, p, account, ctx) {
             return send(res, 400, { error: '필수 항목에 모두 동의해야 신청할 수 있어요.', field: 'agree' });
         }
         const files = {};
-        const serials = {};
         for (const k of Object.keys(KINDS)) {
             const u = uploads.get(String((b.files || {})[k] || ''));
             if (!u || u.accountId !== account.id || u.kind !== k || u.exp < Date.now()) {
-                const what = DOC_KINDS.includes(k) ? `${KINDS[k]}(사진 또는 PDF)를` : `${KINDS[k]} 자료(녹화본 또는 사진)를`;
-                return send(res, 400, { error: `${what} 올려 주세요.`, field: k });
+                return send(res, 400, { error: `${KINDS[k]} 자료(녹화본 또는 사진)를 올려 주세요.`, field: k });
             }
             files[k] = u;
         }
-        for (const k of DOC_KINDS) {
-            serials[k] = clean((b.serials || {})[k], 40);
-            if (serials[k].length < 4) return send(res, 400, { error: `${KINDS[k]}의 문서확인번호를 입력해 주세요.`, field: k });
-        }
-        if (ag.mask !== true) return send(res, 400, { error: '서류의 주민등록번호 뒷자리를 가렸는지 확인하고 동의해 주세요.', field: 'agree' });
+        if (ag.mask !== true) return send(res, 400, { error: '올린 자료의 주민등록번호 뒷자리를 가렸는지 확인하고 동의해 주세요.', field: 'agree' });
 
         const now = Date.now();
         const app = {
@@ -470,12 +466,12 @@ async function handleUser(req, res, p, account, ctx) {
             intro,
             ip: getIp(req),
             ua: String(req.headers['user-agent'] || '').slice(0, 200),
-            consents: { privacy: now, terms: now, age: now, truth: now, mask: now, qualify: now, version: '2026-12-21' },
+            consents: { privacy: now, terms: now, age: now, truth: now, mask: now, qualify: now, version: '2026-12-30' },
             files: {},
         };
         for (const [k, u] of Object.entries(files)) {
             fs.renameSync(u.tmpPath, filePath(app, k));
-            app.files[k] = { iv: u.iv, mime: u.mime, ext: u.ext, size: u.size, name: u.name, ...(serials[k] ? { serial: serials[k] } : {}) };
+            app.files[k] = { iv: u.iv, mime: u.mime, ext: u.ext, size: u.size, name: u.name };
             uploads.delete(u.token);
         }
         apps.push(app);
@@ -575,7 +571,7 @@ async function handleAdmin(req, res, sub, account, ctx) {
         return send(res, 200, { recruit: recruitInfo() });
     }
 
-    const m = sub.match(/^applications\/([a-f0-9]{16})(?:\/file\/(phone|bank|family|tax))?$/);
+    const m = sub.match(/^applications\/([a-f0-9]{16})(?:\/file\/(phone|bank|toss|family|tax))?$/);
     if (!m) return send(res, 404, { error: 'not found' });
     const app = apps.find((a) => a.id === m[1]);
     if (!app) return send(res, 404, { error: '신청을 찾을 수 없어요. (이미 파기됐을 수 있어요)' });
@@ -604,7 +600,7 @@ async function handleAdmin(req, res, sub, account, ctx) {
             }
             code = 206;
         }
-        if (!req.headers.range) logEvent(req, 'action', account, { detail: `진행자 신청 자료 열람: ${app.realName} (${KINDS[m[2]]})` });
+        if (!req.headers.range) logEvent(req, 'action', account, { detail: `진행자 신청 자료 열람: ${app.realName} (${ALL_KINDS[m[2]]})` });
         const headers = {
             'Content-Type': f.mime,
             'Content-Length': end - start + 1,
@@ -664,7 +660,7 @@ async function handleAdmin(req, res, sub, account, ctx) {
         app.reviewedTs = b.status === 'pending' ? null : Date.now();
         app.reviewedBy = account.discordName || account.username || account.id;
         app.sellerUntil = until;
-        if (b.status === 'rejected') purgeDocs(app); // 거절하면 서류는 바로 파기
+        if (b.status === 'rejected') purgeDocs(app); // 거절하면 토스 내정보(예전 서류 포함)는 바로 파기
         save();
         emitChange();
         logEvent(req, 'action', account, { detail: `진행자 신청 ${app.realName}: ${before} → ${b.status}` });
@@ -680,7 +676,7 @@ async function handleAdmin(req, res, sub, account, ctx) {
             const msg =
                 b.status === 'approved'
                     ? `**[SODDU SHOP] 진행자 신청이 승인됐어요.**\n함께하게 되어 반가워요! 운영진이 곧 안내해 드릴게요.\n진행자 기간: <t:${Math.floor(until / 1000)}:D>까지 (끝나면 제출 자료는 자동 파기돼요)${app.reviewNote ? `\n\n운영진 메모: ${app.reviewNote}` : ''}`
-                    : `**[SODDU SHOP] 진행자 신청 결과를 알려드려요.**\n아쉽지만 이번에는 함께하기 어려워요.${app.reviewNote ? `\n사유: ${app.reviewNote}` : ''}\n가족관계증명서·납세증명서는 바로 파기했고, 나머지 정보는 30일 뒤 자동으로 파기돼요.`;
+                    : `**[SODDU SHOP] 진행자 신청 결과를 알려드려요.**\n아쉽지만 이번에는 함께하기 어려워요.${app.reviewNote ? `\n사유: ${app.reviewNote}` : ''}\n토스 내정보 인증 자료는 바로 파기했고, 나머지 정보는 30일 뒤 자동으로 파기돼요.`;
             client.users
                 .fetch(app.discordId)
                 .then((u) => u.send(msg))
@@ -722,11 +718,11 @@ function cleanup(client) {
             removeApp(a);
             emitChange();
             console.log(`[진행자 신청] 진행자 기간이 끝나 파기했어요: ${a.id}`);
-            notify.push(a.accountId, { type: 'apply', title: '진행자 기간이 끝났어요', body: '제출하신 본인 확인 자료와 서류를 모두 파기했어요. 계속 활동하려면 다시 신청해 주세요.', link: '#/apply' });
+            notify.push(a.accountId, { type: 'apply', title: '진행자 기간이 끝났어요', body: '제출하신 본인 확인 자료를 모두 파기했어요. 계속 활동하려면 다시 신청해 주세요.', link: '#/apply' });
             if (client) {
                 client.users
                     .fetch(a.discordId)
-                    .then((u) => u.send('**[SODDU SHOP] 진행자 기간이 끝났어요.**\n제출하신 본인 확인 자료와 가족관계증명서·납세증명서를 모두 파기했어요. 계속 활동하려면 사이트에서 다시 신청해 주세요.'))
+                    .then((u) => u.send('**[SODDU SHOP] 진행자 기간이 끝났어요.**\n제출하신 본인 확인 자료를 모두 파기했어요. 계속 활동하려면 사이트에서 다시 신청해 주세요.'))
                     .catch(() => {});
             }
         }

@@ -88,7 +88,7 @@ function buildPanelOld() {
                 .addTextDisplayComponents(text('**웹에서 접수하기**\n-# 신청서와 본인 확인 자료를 한 번에 제출해요 · PC, 모바일 모두 가능'))
                 .setButtonAccessory(applyBtn),
             new SectionBuilder()
-                .addTextDisplayComponents(text('**준비할 자료**\n-# 전화번호·계좌 확인 자료, 가족관계증명서, 납세증명서'))
+                .addTextDisplayComponents(text('**준비할 자료**\n-# 전화번호·계좌 확인 자료, 토스 내정보 이중창'))
                 .setButtonAccessory(new ButtonBuilder().setStyle(ButtonStyle.Secondary).setCustomId('apppanel_info').setLabel('자세히')),
             new SectionBuilder()
                 .addTextDisplayComponents(text('**내 신청 현황**\n-# 검토 중인지, 승인됐는지 바로 확인해요'))
@@ -190,10 +190,9 @@ async function handle(interaction) {
                 '### 준비할 자료\n' +
                 '**전화번호 확인** · 본인 명의 번호가 보이는 설정 화면 녹화본 또는 사진\n' +
                 '**계좌 확인** · 예금주·은행·계좌번호가 보이는 은행 앱 화면 녹화본 또는 사진\n' +
-                '**가족관계증명서** · 정부24 또는 대법원 전자가족관계등록시스템에서 일반 증명서로 발급\n' +
-                '**납세증명서** · 홈택스(국세) 또는 정부24·위택스(지방세)에서 발급\n\n' +
-                '-# 두 증명서는 주민등록번호 뒷자리를 비공개로 발급해 주세요. 사진 또는 PDF, 발급일 7일 이내.\n' +
-                '-# 서류는 진행자 기간 동안만 보관하고, 거절되거나 기간이 끝나면 바로 파기해요.' +
+                '**토스 내정보 이중창** · 최근 앱 화면에서 디스코드와 토스 내정보 화면이 함께 보이게 찍은 캡처 또는 녹화본\n\n' +
+                '-# 앱 아이콘 두 개와 내정보의 이름이 보여야 해요. 주민등록번호 뒷자리가 보이면 가려 주세요.\n' +
+                '-# 자료는 진행자 기간 동안만 보관하고, 거절되거나 기간이 끝나면 바로 파기해요.' +
                 (url ? `\n\n[개인정보처리방침](${url}/#/privacy) · [진행자 운영정책](${url}/#/seller-policy)` : ''),
         });
         return true;
