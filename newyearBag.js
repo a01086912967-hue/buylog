@@ -65,14 +65,14 @@ const DEFAULT = {
   resultChannelId: null, // 없으면 패널 채널에 발표
   logChannelId: null,
   // 패널에 보일 것
-  show: { banner: 'gif', gifts: true, count: true, stock: true, rate: false, time: true, limits: false, people: false, used: false, winners: true },
+  show: { banner: 'gif', gifts: true, count: true, stock: true, rate: false, sold: false, time: true, limits: false, people: false, used: false, winners: true },
   // 복주머니를 열었을 때
   open: { image: 'default', fortune: true, love: true, money: true, health: true, work: false, extra: false },
   // 참여 규칙
   limits: Object.fromEntries(GROUPS.map((g) => [g.key, g.count])),
   give: Object.fromEntries(GROUPS.map((g) => [g.key, [g.give, g.give]])), // 역할별 응모권 [최소, 최대]
   chance: [35, 30, 20, 10, 5], // 역할별을 끄면 쓰는 확률: 응모권 1~5장 (합계 100)
-  rules: { byRole: true, choose: false, autoUse: false, multi: false, leftover: false, minAgeDays: 0, needRoleId: null, blockRoleId: null },
+  rules: { byRole: true, fun: true, choose: false, autoUse: false, multi: false, leftover: false, minAgeDays: 0, needRoleId: null, blockRoleId: null },
   dm: { win: true, lose: false, remind: false }, // 사용 DM 은 항상 보내요
   announce: { mention: true, tickets: false, live: true, many: false, gif: true },
   files: { banner: '', open: '' }, // 직접 올린 그림
@@ -297,7 +297,10 @@ const canWin = (uid) => !isNow() || data.gifts.some((g) => alive(g) && (g.unlimi
   ? !data.winners.some((w) => w.id === uid && w.giftId === g.id)
   : data.rules.multi || !wonLimited(uid)));
 const timeUp = () => !!data.drawAt && Date.now() >= drawMs();
-const isOver = () => data.drawn || data.drawing || timeUp() || soldOut();
+// 상품이 다 나가도 계속 뽑기: 이때는 꽝만 나오니까 응모권을 쓰기 전 확인창에서 꼭 알려줘요
+const forFun = () => data.rules.fun && soldOut();
+const canPlay = (uid) => forFun() || canWin(uid);
+const isOver = () => data.drawn || data.drawing || timeUp() || (soldOut() && !data.rules.fun);
 
 // ---------- 참여자 ----------
 function groupOf(member) {
@@ -474,7 +477,7 @@ function panelContainer(preview = false) {
   if (s.gifts && gifts.length) lines.push(`**상품** ${gifts.length > 3 ? '\n' + gifts.join('\n') : gifts.join(', ')}`);
   if (data.drawn) lines.push(isNow() ? '**이벤트가 끝났어요**' : '**추첨이 끝났어요**');
   else if (data.drawing) lines.push('**추첨하는 중이에요**');
-  else if (soldOut()) lines.push(noStock() ? '**상품이 모두 나갔어요**' : '**지금은 당첨될 수 있는 상품이 없어요**');
+  else if (soldOut() && (s.sold || !forFun())) lines.push(noStock() ? '**상품이 모두 나갔어요**' : '**지금은 당첨될 수 있는 상품이 없어요**');
   else if (s.time && data.drawAt) lines.push(`**${isNow() ? '마감' : '추첨'}** <t:${unix(data.drawAt)}:f>`);
   const same = GROUPS.every((g) => data.limits[g.key] === data.limits.member);
   if (s.limits) lines.push(same ? `**열기 횟수** 한 사람당 ${data.limits.member}번` : `**열기 횟수** ${GROUPS.map((g) => `${groupName(g)} ${data.limits[g.key]}번`).join(', ')}`);
@@ -616,7 +619,8 @@ const using = new Set(); // DM 을 보내는 중인 사람 (두 번 눌러도 �
 
 function useContainer(p, count, preview = false) {
   const held = heldOf(p);
-  const c = box().addTextDisplayComponents(txt(`## ${data.text.confirm}\n${data.text.confirmDesc}`));
+  const fun = forFun();
+  const c = box().addTextDisplayComponents(txt(`## ${data.text.confirm}\n${fun ? '**지금은 남은 상품이 없어서 재미로만 뽑을 수 있어요.** 사용한 응모권은 돌아오지 않아요.' : data.text.confirmDesc}`));
   c.addTextDisplayComponents(txt(`사용할 응모권 **${count}장** · 가진 응모권 ${held}장${p.used ? ` · 이미 사용한 응모권 ${p.used}장` : ''}\n-# 사용하면 확인 DM이 가요. DM이 막혀 있으면 사용할 수 없어요.`));
   if (data.rules.choose && held > 1) {
     const max = Math.min(held, 25);
@@ -625,25 +629,25 @@ function useContainer(p, count, preview = false) {
     c.addActionRowComponents(row(new StringSelectMenuBuilder().setCustomId('bag:usepick').setPlaceholder('몇 장을 사용할지 고르기').setDisabled(preview)
       .addOptions(opts.map((n) => ({ label: n === held ? `${n}장 (전부)` : `${n}장`, value: String(n), default: n === count })))));
   }
-  c.addActionRowComponents(row(btn(`bag:useyes:${count}`, '사용하기', Danger).setDisabled(preview), btn('bag:useno', '취소').setDisabled(preview)));
+  c.addActionRowComponents(row(btn(`bag:useyes:${count}${fun ? ':fun' : ''}`, fun ? '재미로 뽑기' : '사용하기', Danger).setDisabled(preview), btn('bag:useno', '취소').setDisabled(preview)));
   return c;
 }
 function statusText(uid) {
   const p = data.people[uid];
   const mine = data.winners.filter((x) => x.id === uid).map((x) => `**${x.gift}**`).join(', ');
-  if (data.drawn || soldOut()) {
+  if (data.drawn || (soldOut() && !data.rules.fun)) {
     if (mine) return `축하해요! ${mine}에 당첨됐어요.`;
     if (soldOut() && !noStock() && !data.drawn) return '지금은 당첨될 수 있는 상품이 없어요. 응모권은 그대로 있어요.';
     return isNow() ? `${soldOut() ? '상품이 모두 나가서 ' : ''}이벤트가 끝났어요.` : '추첨이 끝났어요. 이번에는 당첨되지 않았어요.';
   }
   if (isOver() || busy) return '시간이 끝나서 응모권을 사용할 수 없어요.';
-  if (mine && !canWin(uid)) return `이미 ${mine}에 당첨됐어요. ${!data.rules.multi && wonLimited(uid) ? '한 사람은 한 번만 당첨될 수 있어요.' : '지금은 더 받을 수 있는 상품이 없어요.'}${heldOf(p) ? `\n-# 남은 응모권 ${heldOf(p)}장은 그대로 있어요.` : ''}`;
+  if (mine && !canPlay(uid)) return `이미 ${mine}에 당첨됐어요. ${!data.rules.multi && wonLimited(uid) ? '한 사람은 한 번만 당첨될 수 있어요.' : '지금은 더 받을 수 있는 상품이 없어요.'}${heldOf(p) ? `\n-# 남은 응모권 ${heldOf(p)}장은 그대로 있어요.` : ''}`;
   if (!p) return '아직 응모권이 없어요. 복주머니를 먼저 열어주세요.';
   return `사용할 응모권이 없어요.\n지금까지 응모권 ${p.used}장을 사용했어요.`;
 }
 async function askUse(i) {
   const p = data.people[i.user.id];
-  if (isOver() || busy || !heldOf(p) || !canWin(i.user.id)) return eph(i, statusText(i.user.id));
+  if (isOver() || busy || !heldOf(p) || !canPlay(i.user.id)) return eph(i, statusText(i.user.id));
   if (data.closed) return eph(i, '지금은 참여를 잠시 멈췄어요.');
   return i.reply({ components: [useContainer(p, heldOf(p))], flags: V2 | EPH });
 }
@@ -658,7 +662,7 @@ const useDm = (uid, count, total, result) => dmBox(data.text.dmUseTitle, fill(da
 const winDm = (uid, w) => dmBox(data.text.dmWinTitle, fill(data.text.dmWin, { uid, gift: w.gift }) + (w.desc ? `\n${w.desc}` : ''));
 const loseDm = (uid) => dmBox(data.text.dmLoseTitle, fill(data.text.dmLose, { uid }));
 
-async function useTickets(i, client, count) {
+async function useTickets(i, client, count, knowsFun) {
   const uid = i.user.id;
   const show = (text, ...buttons) => {
     const c = box().addTextDisplayComponents(txt(text));
@@ -666,13 +670,16 @@ async function useTickets(i, client, count) {
     return { components: [c], flags: V2 };
   };
   if (using.has(uid)) return i.deferUpdate();
-  if (isOver() || busy || !canWin(uid)) return i.update(show(statusText(uid)));
+  if (isOver() || busy || !canPlay(uid)) return i.update(show(statusText(uid)));
   if (data.closed) return i.update(show('지금은 참여를 잠시 멈췄어요.'));
   const why = blockedReason(i);
   if (why) return i.update({ ...show(why), allowedMentions: NO_PING });
   const p = data.people[uid];
   if (!heldOf(p)) return i.update(show(statusText(uid)));
   if (!Number.isInteger(count) || count < 1 || count > heldOf(p)) return i.update({ components: [useContainer(p, heldOf(p))], flags: V2 });
+
+  // 확인창을 띄운 뒤에 상품이 다 나갔으면, 남은 상품이 없다고 다시 물어봐요
+  if (forFun() && !knowsFun) return i.update({ components: [useContainer(p, count)], flags: V2 });
 
   using.add(uid);
   try {
@@ -684,12 +691,12 @@ async function useTickets(i, client, count) {
       console.error('[복주머니] 사용 DM 실패:', err.message);
       return i.editReply(show(
         '## DM을 보낼 수 없어서 사용하지 못했어요\n응모권은 그대로 있어요.\n서버 이름을 누르고 **개인정보 보호 설정 → 다이렉트 메시지**를 켠 뒤 다시 눌러주세요.',
-        btn(`bag:useyes:${count}`, '다시 시도', Primary), btn('bag:useno', '취소')));
+        btn(`bag:useyes:${count}${knowsFun ? ':fun' : ''}`, '다시 시도', Primary), btn('bag:useno', '취소')));
     }
     const now = data.people[uid];
-    if (data.drawing || data.drawn || soldOut() || !canWin(uid) || heldOf(now) < count) { // DM 을 보내는 사이에 상황이 바뀐 경우
+    if (data.drawing || data.drawn || !canPlay(uid) || (forFun() && !knowsFun) || heldOf(now) < count) { // DM 을 보내는 사이에 상황이 바뀐 경우
       await dm.delete().catch(() => {});
-      return i.editReply(show('그 사이에 이벤트가 끝났거나 응모권 수가 바뀌었어요. 응모권은 사용되지 않았어요.'));
+      return i.editReply(show('그 사이에 상품이 다 나갔거나 이벤트가 끝났어요. 응모권은 사용되지 않았어요.'));
     }
     now.used += count;
     now.name = displayName(i);
@@ -750,7 +757,7 @@ async function playNow(i, client, dm, count, wins) {
         : `## 꽝\n응모권 ${count}장을 사용했어요.`));
       out.addTextDisplayComponents(txt(`-# 남은 응모권 ${heldOf(me)}장`));
       const b = [];
-      if (heldOf(me) && !isOver() && canWin(uid)) b.push(btn('bag:use', data.text.useButton, Primary));
+      if (heldOf(me) && !isOver() && canPlay(uid)) b.push(btn('bag:use', data.text.useButton, Primary));
       if (!isOver() && me.opens.length < limitOf(i.member, me)) b.push(btn('bag:open', data.text.button));
       if (b.length) out.addActionRowComponents(row(...b));
       return { components: [out], flags: V2 };
@@ -998,11 +1005,11 @@ const PAGES = {
 };
 // 켜기/끄기 버튼: 키 → [이름, 있는 페이지]
 const TOGGLES = {
-  'show.gifts': ['상품', 'panel'], 'show.count': ['당첨 인원', 'panel'], 'show.stock': ['남은 상품 수', 'panel'], 'show.rate': ['당첨 확률', 'panel'], 'show.time': ['마감 시간', 'panel'], 'show.limits': ['열기 횟수', 'panel'],
+  'show.gifts': ['상품', 'panel'], 'show.count': ['당첨 인원', 'panel'], 'show.stock': ['남은 상품 수', 'panel'], 'show.rate': ['당첨 확률', 'panel'], 'show.sold': ['상품 소진 안내', 'panel'], 'show.time': ['마감 시간', 'panel'], 'show.limits': ['열기 횟수', 'panel'],
   'show.people': ['참여 인원', 'panel'], 'show.used': ['사용된 응모권', 'panel'], 'show.winners': ['당첨자', 'panel'],
   'open.fortune': ['운세', 'fortune'], 'open.love': ['연애운', 'fortune'], 'open.money': ['재물운', 'fortune'], 'open.health': ['건강운', 'fortune'],
   'open.work': ['공부·일운', 'fortune'], 'open.extra': ['행운의 숫자·색', 'fortune'],
-  'rules.byRole': ['역할별 응모권', 'rules'], 'rules.choose': ['사용할 장수 고르기', 'rules'], 'rules.multi': ['여러 번 당첨', 'rules'], 'rules.autoUse': ['안 쓴 응모권도 추첨', 'rules'],
+  'rules.byRole': ['역할별 응모권', 'rules'], 'rules.fun': ['상품이 다 나가도 계속', 'rules'], 'rules.choose': ['사용할 장수 고르기', 'rules'], 'rules.multi': ['여러 번 당첨', 'rules'], 'rules.autoUse': ['안 쓴 응모권도 추첨', 'rules'],
   'dm.win': ['당첨 DM', 'dm'], 'dm.lose': ['미당첨 DM', 'dm'], 'dm.remind': ['1시간 전 알림 DM', 'dm'],
   'announce.gif': ['결과 GIF', 'draw'], 'announce.live': ['당첨되면 바로 발표', 'draw'], 'announce.many': ['무제한 상품도 발표', 'draw'], 'announce.mention': ['당첨자 멘션', 'draw'], 'announce.tickets': ['응모권 수 표시', 'draw'], 'rules.leftover': ['마감 때 남은 상품 추첨', 'draw'],
 };
@@ -1043,7 +1050,7 @@ const VIEWS = {
     const rate = data.gifts.reduce((n, g) => n + (!g.unlimited && stockOf(g) ? g.rate : 0), 0);
     const left = data.gifts.reduce((n, g) => n + (!g.unlimited && g.rate ? stockOf(g) : 0), 0);
     if (isNow() && rate > 0 && left) c.addTextDisplayComponents(txt(`지금 확률이면 응모권이 앞으로 **${Math.round((left / rate) * 100).toLocaleString('ko-KR')}장쯤** 사용됐을 때 개수가 정해진 상품 ${left}개가 다 나가요. (지금까지 사용 ${totals().used}장)`));
-    c.addTextDisplayComponents(txt('-# 무제한 상품이 하나라도 있으면 상품이 떨어지지 않아서 이벤트가 마감 시간까지 계속돼요.\n-# 숨긴 상품은 패널에 "비밀 상품"으로 나오고, 당첨자를 발표할 때 공개돼요.\n-# 상품 칸을 통째로 안 보이게 하려면 패널 표시에서 상품을 끄세요.'));
+    c.addTextDisplayComponents(txt('-# 상품이 다 나가도 마감 시간까지 계속 뽑을 수 있어요. 그때는 응모권을 쓰기 전에 남은 상품이 없다고 알려줘요. (참여 규칙에서 끌 수 있어요)\n-# 숨긴 상품은 패널에 "비밀 상품"으로 나오고, 당첨자를 발표할 때 공개돼요.\n-# 상품 칸을 통째로 안 보이게 하려면 패널 표시에서 상품을 끄세요.'));
     if (data.gifts.length) {
       c.addActionRowComponents(row(new StringSelectMenuBuilder().setCustomId('bag:set:gift').setPlaceholder('바꿀 상품 선택')
         .addOptions(data.gifts.slice(0, 25).map((g) => ({ label: g.name.slice(0, 100), description: `${amount(g)}${g.hidden ? ', 숨김' : ''}`, value: String(g.id), default: String(g.id) === String(state.giftId) })))));
@@ -1084,7 +1091,7 @@ const VIEWS = {
       `**참여할 수 없는 역할** ${r.blockRoleId ? `<@&${r.blockRoleId}>` : '없음'}`,
     ].join('\n')));
     c.addActionRowComponents(row(btn('bag:set:limits', '열기 횟수'), r.byRole ? btn('bag:set:give', '역할별 응모권 수') : btn('bag:set:chance', '응모권 확률'), btn('bag:set:age', '계정 나이 제한')));
-    c.addActionRowComponents(row(...toggles('rules')));
+    addRows(c, toggles('rules'));
     c.addActionRowComponents(row(new RoleSelectMenuBuilder().setCustomId('bag:set:needrole').setPlaceholder('이 역할만 참여 (비우면 모두)').setMinValues(0).setMaxValues(1)));
     c.addActionRowComponents(row(new RoleSelectMenuBuilder().setCustomId('bag:set:blockrole').setPlaceholder('이 역할은 참여 못 하게 (비우면 없음)').setMinValues(0).setMaxValues(1)));
   },
@@ -1548,7 +1555,7 @@ async function handle(i) {
     if (id === 'bag:open') await openBag(i, client);
     else if (id === 'bag:use' || id === 'bag:mine') await askUse(i);
     else if (id === 'bag:usepick') await pickUse(i);
-    else if (id.startsWith('bag:useyes:')) await useTickets(i, client, Number(id.split(':')[2]));
+    else if (id.startsWith('bag:useyes:')) await useTickets(i, client, Number(id.split(':')[2]), id.endsWith(':fun'));
     else if (id === 'bag:useno') await i.update({ components: note('취소했어요. 응모권은 그대로 있어요.').components, flags: V2 });
     else if (!canManage(i)) await eph(i, '관리자만 쓸 수 있어요.');
     else if (isCmd) await openSettings(i, client);
