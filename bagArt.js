@@ -1,11 +1,11 @@
 // 응모권을 사용했을 때 나오는 결과 GIF 를 그려요 (응모권이 찢어지고 상품 이름이 나와요)
-// - renderResult({ names: ['1,000 로벅스'], count: 4 }) → 4장을 하나씩 까는 GIF 버퍼 (names 가 비면 전부 꽝)
+// - renderResult({ names: ['1,000 로벅스'], count: 4 }) → 4장을 하나씩 까는 GIF 버퍼 (names 가 비면 전부 꽝, entry 면 응모 완료)
 const fs = require('fs');
 const path = require('path');
 const { createCanvas, GlobalFonts, Path2D } = require('@napi-rs/canvas');
 const { GIFEncoder, quantize } = require('gifenc');
 
-const VERSION = 2;          // 그림을 바꾸면 올려요 (저장해둔 GIF 를 새로 만들어요)
+const VERSION = 3;          // 그림을 바꾸면 올려요 (저장해둔 GIF 를 새로 만들어요)
 const SIZE = 480;
 const STEP = 0.05;          // 한 장면 0.05초
 const HOLD = 3200;          // 마지막 장면을 멈춰두는 시간 (밀리초)
@@ -101,7 +101,8 @@ function ribbon(c, d, label) {
   shape((k) => { k.moveTo(-w, y - 32); k.quadraticCurveTo(0, y - 42, w, y - 32); k.lineTo(w, y + 28); k.quadraticCurveTo(0, y + 18, -w, y + 28); k.closePath(); }, c, 6);
   text(label, 0, y - 5, 46, '#fff6e0');
 }
-function resultCard(win, L) {
+function resultCard(win, L, entry) {
+  if (entry) { entryCard(); return; }
   shape(card, win ? '#fff6e0' : '#f1f3f6', 0);
   clipped(card, () => { g.fillStyle = win ? 'rgba(150,110,60,.12)' : 'rgba(70,85,110,.10)'; g.fillRect(CW - 22, -CH, 22, 2 * CH); g.fillRect(-CW, CH - 16, 2 * CW, 16); });
   g.save(); g.setLineDash([9, 10]); g.lineWidth = 3.5; g.strokeStyle = win ? '#e6a52e' : '#b9c2d0'; g.strokeRect(-CW + 20, -CH + 20, 2 * CW - 46, 2 * CH - 46); g.restore();
@@ -115,6 +116,17 @@ function resultCard(win, L) {
     text('꽝', 0, 4, 104, '#5d6a80');
     text('다음 기회에', 0, 78, 27, '#8a97ab');
   }
+}
+
+function check(x, y, size) { g.save(); g.translate(x, y); g.scale(size / 100, size / 100); g.lineCap = g.lineJoin = 'round'; for (const [c, w] of [[INK, 34], ['#fff6e0', 18]]) { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); g.moveTo(-38, 4); g.lineTo(-10, 32); g.lineTo(40, -30); g.stroke(); } g.restore(); }
+function entryCard() { // 마감 때 추첨에 들어갔을 때
+  shape(card, '#eaf6ef', 0);
+  clipped(card, () => { g.fillStyle = 'rgba(40,110,80,.10)'; g.fillRect(CW - 22, -CH, 22, 2 * CH); g.fillRect(-CW, CH - 16, 2 * CW, 16); });
+  g.save(); g.setLineDash([9, 10]); g.lineWidth = 3.5; g.strokeStyle = '#9dcfb6'; g.strokeRect(-CW + 20, -CH + 20, 2 * CW - 46, 2 * CH - 46); g.restore();
+  shape(card, null, 6.5);
+  ribbon('#58b08a', '#40926f', '응모 완료');
+  shape((k) => k.arc(0, 6, 40, 0, 7), '#58b08a', 5.5); check(0, 6, 50);
+  text('마감 때 추첨해요', 0, 80, 30, '#358562');
 }
 
 // ---------- 장면 ----------
@@ -143,7 +155,7 @@ function party(u, half) { // 색종이와 엽전 (half: 0 카드 뒤, 1 카드 �
   });
 }
 
-function scene(t, win, L) {
+function scene(t, win, L, entry) {
   g.fillStyle = '#dcecfb'; g.fillRect(0, 0, SIZE, SIZE);
   g.save(); g.translate(SIZE / 2, SIZE / 2 + 8);
   const pop = back(t / 0.34, 1.5);
@@ -182,8 +194,8 @@ function scene(t, win, L) {
     const wob = Math.exp(-5 * u) * Math.sin(u * 17);
     const open = Math.max(0.04, Math.sin(cl(u / 0.15) * Math.PI / 2));
     const s = win ? lerp(0.62, 1, back(u / 0.32, 2.1)) : lerp(0.62, 1, back(u / 0.3, 1.2));
-    g.translate(0, win ? 14 : 14 + 9 * ease((u - 0.25) / 0.25)); g.rotate(win ? wob * 0.05 : -0.045 * ease((u - 0.3) / 0.25)); g.scale(s * open, s);
-    resultCard(win, L); g.restore();
+    g.translate(0, win || entry ? 14 : 14 + 9 * ease((u - 0.25) / 0.25)); g.rotate(win || entry ? wob * 0.05 : -0.045 * ease((u - 0.3) / 0.25)); g.scale(s * open, s);
+    resultCard(win, L, entry); g.restore();
     if (win) party(u, 1);
   }
   g.restore();
@@ -205,16 +217,16 @@ function timing(n) { // 까는 시간표
   return { gap, open, zoom: open[n - 1] + 0.95 };
 }
 const mini = (k) => { const h = 150; const r = 20; k.moveTo(-W + r, -h); k.lineTo(W - r, -h); k.quadraticCurveTo(W, -h, W, -h + r); k.lineTo(W, h - r); k.quadraticCurveTo(W, h, W - r, h); k.lineTo(-W + r, h); k.quadraticCurveTo(-W, h, -W, h - r); k.lineTo(-W, -h + r); k.quadraticCurveTo(-W, -h, -W + r, -h); k.closePath(); };
-function miniCard(win, ink) {
-  shape(mini, win ? '#ffd35e' : '#f1f3f6', 0);
+function miniCard(win, ink, entry) {
+  shape(mini, entry ? '#8fd0af' : win ? '#ffd35e' : '#f1f3f6', 0);
   clipped(mini, () => {
     if (win) { g.fillStyle = '#ffe493'; for (let i = 0; i < 12; i += 1) { const q = (i * Math.PI) / 6; g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.cos(q) * 260, Math.sin(q) * 260); g.lineTo(Math.cos(q + 0.26) * 260, Math.sin(q + 0.26) * 260); g.fill(); } }
     g.fillStyle = win ? 'rgba(150,90,20,.14)' : 'rgba(70,85,110,.10)'; g.fillRect(W - 20, -150, 20, 300); g.fillRect(-W, 136, 2 * W, 14);
   });
-  if (win) text('당첨!', 0, 0, 74, '#fff6e0', 15); else text('꽝', 0, 2, 104, '#5d6a80');
+  if (entry) { check(0, -34, 92); text('응모', 0, 66, 66, '#fff6e0', 14); } else if (win) text('당첨!', 0, 0, 74, '#fff6e0', 15); else text('꽝', 0, 2, 104, '#5d6a80');
   shape(mini, null, ink);
 }
-function sceneMany(t, count, wins, L) {
+function sceneMany(t, count, wins, L, entry) {
   const n = Math.min(count, MAX_SHOWN); const cells = layout(n); const T = timing(n); const lucky = Math.min(wins, n);
   g.fillStyle = '#dcecfb'; g.fillRect(0, 0, SIZE, SIZE);
   g.save(); g.translate(SIZE / 2, SIZE / 2);
@@ -237,9 +249,9 @@ function sceneMany(t, count, wins, L) {
       ticketTop(ink);
     } else {
       const u = v - 0.29; const wob = Math.exp(-7 * u) * Math.sin(u * 22);
-      g.rotate(win ? wob * 0.06 : -0.05 * ease((u - 0.1) / 0.2) * (k % 2 ? -1 : 1));
-      g.scale(Math.max(0.04, Math.sin(cl((f - 0.5) * 2) * Math.PI / 2)), 1); if (win) g.scale(1 + 0.1 * wob, 1 + 0.1 * wob);
-      miniCard(win, ink);
+      g.rotate(win || entry ? wob * 0.06 : -0.05 * ease((u - 0.1) / 0.2) * (k % 2 ? -1 : 1));
+      g.scale(Math.max(0.04, Math.sin(cl((f - 0.5) * 2) * Math.PI / 2)), 1); if (win || entry) g.scale(1 + 0.1 * wob, 1 + 0.1 * wob);
+      miniCard(win, ink, entry);
     }
     g.restore();
   });
@@ -274,7 +286,7 @@ function plan({ names = [], count = 1 }) {
 function painter(opt) {
   const p = plan(opt); const c = createCanvas(SIZE, SIZE); g = c.getContext('2d'); const ctx = g;
   const L = lines([...new Set(opt.names || [])].join(', '), 2 * CW - 88);
-  return { ...p, canvas: c, draw(f) { g = ctx; g.setTransform(1, 0, 0, 1, 0, 0); if (p.n === 1) scene(f * STEP, p.win, L); else sceneMany(f * STEP, opt.count, (opt.names || []).length, L); return g; } };
+  return { ...p, canvas: c, draw(f) { g = ctx; g.setTransform(1, 0, 0, 1, 0, 0); if (p.n === 1) scene(f * STEP, p.win, L, opt.entry); else sceneMany(f * STEP, opt.count, (opt.names || []).length, L, opt.entry); return g; } };
 }
 function frame(f, opt) { const p = painter(opt); p.draw(Math.min(f, p.frames - 1)); return p.canvas; }
 // 결과가 다 보일 때까지 걸리는 시간 (밀리초)
