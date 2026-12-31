@@ -45,6 +45,7 @@ const applyPanel = require('./applyPanel'); // /진행자패널 (진행자 모�
 const seller = require('./seller'); // 진행자 신청 센터 (예전 셀러 봇)
 const transcript = require('./transcript'); // /기록채널 (티켓 대화 기록 이미지)
 const christmasSock = require('./christmasSock'); // /양말설정 (크리스마스 양말 걸기)
+const newyearBag = require('./newyearBag'); // /새해설정 (새해 복주머니 열기)
 const { renderProfileCard, renderStatsCard, renderRankCard, renderHistoryCard, renderSellerCard, ymd } = require('./infoCards');
 const { SERVER_ROLES, resolveGrade } = require('./roles');
 
@@ -557,6 +558,7 @@ client.once('ready', async () => {
     seller.init(client, { isAdmin: (member) => !!member && isAdmin(member) }); // 진행자 신청 센터 · 라이센스 · 토비
     transcript.init(client, { isAdmin: (member) => !!member && isAdmin(member) }); // /기록채널
     christmasSock.init(client, { isAdmin: (member) => !!member && isAdmin(member) }); // /양말설정
+    newyearBag.init(client, { isAdmin: (member) => !!member && isAdmin(member) }); // /새해설정
 
     // 구매로그 수정 (/구매로그수정, 티켓 패널 [구매로그 수정] 버튼)
     purchaseEdit.init({
@@ -583,6 +585,7 @@ client.once('ready', async () => {
         guildTracker.init(client, { dataDir: store.DATA_DIR, homeGuildId }).catch((e) => console.error('[봇서버] 시작 실패:', e.message));
         // /양말설정 - SODDU SHOP 서버 전용 (서버 명령어라 바로 생겨요)
         christmasSock.registerGuild(client, homeGuildId).catch((e) => console.error('[양말] 명령어 등록 실패:', e.message));
+        newyearBag.registerGuild(client, homeGuildId).catch((e) => console.error('[복주머니] 명령어 등록 실패:', e.message)); // /새해설정
     } catch (e) {
         console.error('[봇서버] 시작 실패:', e);
     }
@@ -602,6 +605,9 @@ client.on('interactionCreate', async interaction => {
 
     // 크리스마스 양말 걸기 (/양말설정 + 패널 버튼)
     if (await christmasSock.handle(interaction)) return;
+
+    // 새해 복주머니 열기 (/새해설정 + 패널 버튼)
+    if (await newyearBag.handle(interaction)) return;
 
     // /기록채널
     if (await transcript.handle(interaction).catch((e) => { console.error('[기록] 오류:', e); return true; })) return;
