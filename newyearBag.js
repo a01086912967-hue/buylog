@@ -27,9 +27,9 @@ const EPH = MessageFlags.Ephemeral;
 // 등급별 기본값: count = 열 수 있는 횟수, give = 한 번 열 때 나오는 응모권 (설정 → 참여 규칙에서 바꿀 수 있어요)
 const GROUPS = [
   { key: 'member', label: '일반 회원', tiers: [], count: 1, give: 1 },
-  { key: 'low', label: '브론즈(구매자) ~ 실버', tiers: ['브론즈', '실버'], count: 2, give: 2 },
-  { key: 'mid', label: '골드 ~ 루비', tiers: ['골드', '루비'], count: 3, give: 3 },
-  { key: 'high', label: '에메랄드 ~ 크리스탈', tiers: ['에메랄드', '크리스탈'], count: 4, give: 4 },
+  { key: 'low', label: '브론즈(구매자) ~ 실버', tiers: ['브론즈', '실버'], count: 1, give: 2 },
+  { key: 'mid', label: '골드 ~ 루비', tiers: ['골드', '루비'], count: 1, give: 3 },
+  { key: 'high', label: '에메랄드 ~ 크리스탈', tiers: ['에메랄드', '크리스탈'], count: 1, give: 4 },
 ];
 // 그림에서 응모권이 다 나온 뒤에 글이 뜰 때까지 (밀리초)
 const REVEAL_DELAY = 3000;
@@ -210,6 +210,7 @@ function load() {
   }
   for (const [k, v] of Object.entries(OLD_TEXT)) if (d.text[k] === v) d.text[k] = DEFAULT.text[k];
   for (const p of Object.values(d.people)) { p.used = p.used || 0; p.bonus = p.bonus || 0; }
+  if (!raw.give) d.limits = clone(DEFAULT.limits); // 여는 횟수는 모두 한 번, 응모권 수만 역할별로
   for (const g of d.gifts) if (typeof g.rate !== 'number') g.rate = DEFAULT_RATE;
   // 바로 당첨이 생기기 전에 쓴 응모권은 결과를 못 받았으니 돌려줘요
   if (!raw.mode && !d.drawn && !d.drawing) for (const p of Object.values(d.people)) p.used = 0;
@@ -396,7 +397,8 @@ function panelContainer(preview = false) {
   else if (data.drawing) lines.push('**추첨하는 중이에요**');
   else if (soldOut()) lines.push('**상품이 모두 나갔어요**');
   else if (s.time && data.drawAt) lines.push(`**${isNow() ? '마감' : '추첨'}** <t:${unix(data.drawAt)}:f>`);
-  if (s.limits) lines.push(`**열기 횟수** ${GROUPS.map((g) => `${groupName(g)} ${data.limits[g.key]}번`).join(', ')}`);
+  const same = GROUPS.every((g) => data.limits[g.key] === data.limits.member);
+  if (s.limits) lines.push(same ? `**열기 횟수** 한 사람당 ${data.limits.member}번` : `**열기 횟수** ${GROUPS.map((g) => `${groupName(g)} ${data.limits[g.key]}번`).join(', ')}`);
   const t = totals();
   const nums = [s.people && `참여 ${t.people}명`, s.used && `사용된 응모권 ${data.rules.autoUse ? t.tickets : t.used}장`].filter(Boolean);
   if (nums.length) lines.push(nums.join(' · '));
@@ -487,7 +489,7 @@ async function openBag(i, client) {
   if (me.opens.length >= limit) {
     const g = groupOf(i.member);
     const next = GROUPS.slice(GROUPS.indexOf(g) + 1).find((x) => data.limits[x.key] > data.limits[g.key]);
-    const c = box().addTextDisplayComponents(txt(`복주머니 ${limit}번을 다 열었어요.\n남은 응모권은 ${heldOf(me)}장이에요.${next ? `\n-# ${groupName(next)} 등급은 ${data.limits[next.key]}번까지 열 수 있어요.` : ''}`));
+    const c = box().addTextDisplayComponents(txt(`${limit === 1 ? '복주머니는 한 번만 열 수 있어요.' : `복주머니 ${limit}번을 다 열었어요.`}\n남은 응모권은 ${heldOf(me)}장이에요.${next ? `\n-# ${groupName(next)} 등급은 ${data.limits[next.key]}번까지 열 수 있어요.` : ''}`));
     if (heldOf(me)) c.addActionRowComponents(row(btn('bag:use', data.text.useButton, Primary)));
     return i.reply({ components: [c], flags: V2 | EPH, allowedMentions: NO_PING });
   }
@@ -500,7 +502,7 @@ async function openBag(i, client) {
   data.people[uid] = me;
   save();
   schedulePanelUpdate(client);
-  log(client, uid, '복주머니 열기', [`나온 응모권 **${n}장**`, `열기 ${me.opens.length} / ${limit}번 · 가진 응모권 ${heldOf(me)}장`]);
+  log(client, uid, '복주머니 열기', [`나온 응모권 **${n}장**`, `${limit > 1 ? `열기 ${me.opens.length} / ${limit}번 · ` : ''}가진 응모권 ${heldOf(me)}장`]);
 
   const view = { n, held: heldOf(me), left: limit - me.opens.length };
   await i.deferReply({ flags: EPH });
@@ -523,7 +525,7 @@ async function openBag(i, client) {
 function resultContainer(f, { n, held, left }, preview = false) {
   const c = addImage(box(), f);
   c.addTextDisplayComponents(txt(`## 응모권 ${n}장이 나왔어요${data.open.fortune ? `\n${fortuneText()}` : ''}`));
-  c.addTextDisplayComponents(txt(`-# 가진 응모권 ${held}장 · 남은 열기 ${left}번`));
+  c.addTextDisplayComponents(txt(`-# 가진 응모권 ${held}장${left > 0 ? ` · 남은 열기 ${left}번` : ''}`));
   const b = [btn('bag:use', data.text.useButton, Primary).setDisabled(preview)];
   if (left > 0) b.push(btn('bag:open', '한 번 더 열기').setDisabled(preview));
   c.addActionRowComponents(row(...b));
@@ -958,9 +960,9 @@ const VIEWS = {
   rules(c) {
     const r = data.rules;
     c.addTextDisplayComponents(txt([
-      `**열기 횟수** ${GROUPS.map((g) => `${g.label} ${data.limits[g.key]}번`).join(', ')}`,
+      `**열기 횟수** ${GROUPS.every((g) => data.limits[g.key] === data.limits.member) ? `모두 ${data.limits.member}번` : GROUPS.map((g) => `${g.label} ${data.limits[g.key]}번`).join(', ')}`,
       r.byRole
-        ? `**한 번 열 때 나오는 응모권** ${GROUPS.map((g) => `${g.label} ${giveText(g.key)}장`).join(', ')}\n**다 열면 모이는 응모권** ${GROUPS.map((g) => `${g.label} ${data.give[g.key].map((n) => n * data.limits[g.key]).filter((n, k, a) => a.indexOf(n) === k).join('~')}장`).join(', ')}`
+        ? `**한 번 열 때 나오는 응모권** ${GROUPS.map((g) => `${g.label} ${giveText(g.key)}장`).join(', ')}${GROUPS.some((g) => data.limits[g.key] > 1) ? `\n**다 열면 모이는 응모권** ${GROUPS.map((g) => `${g.label} ${data.give[g.key].map((n) => n * data.limits[g.key]).filter((n, k, a) => a.indexOf(n) === k).join('~')}장`).join(', ')}` : ''}`
         : `**응모권 확률** ${data.chance.map((p, k) => `${k + 1}장 ${p}%`).join(', ')}`,
       `**계정 나이 제한** ${r.minAgeDays ? `만든 지 ${r.minAgeDays}일 이상` : '없음'}`,
       `**참여할 수 있는 역할** ${r.needRoleId ? `<@&${r.needRoleId}>` : '모두'}`,
@@ -1151,7 +1153,7 @@ async function handleSettingsButton(i, client) {
       await i.editReply({ components: [panelContainer(true)], flags: V2, files: filesOf(f), allowedMentions: NO_PING });
       const n = rollTickets(i.member); // 기록에는 안 남아요
       const o = openFile(n);
-      await i.followUp({ components: [resultContainer(o, { n, held: n, left: 1 }, true)], flags: V2 | EPH, files: filesOf(o) });
+      await i.followUp({ components: [resultContainer(o, { n, held: n, left: 0 }, true)], flags: V2 | EPH, files: filesOf(o) });
       await i.followUp({ components: [useContainer({ tickets: n, used: 0 }, n, true)], flags: V2 | EPH });
       if (!isNow()) return;
       for (const w of [{ gift: data.gifts[0]?.name || '상품 이름' }, null]) { // 당첨 / 꽝
