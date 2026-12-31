@@ -24,12 +24,12 @@ const FILE = path.join(DATA_DIR, 'newyear-bag.json');
 const V2 = MessageFlags.IsComponentsV2;
 const EPH = MessageFlags.Ephemeral;
 
-// 등급별 열 수 있는 횟수의 기본값 (설정 → 참여 규칙에서 바꿀 수 있어요)
+// 등급별 기본값: count = 열 수 있는 횟수, give = 한 번 열 때 나오는 응모권 (설정 → 참여 규칙에서 바꿀 수 있어요)
 const GROUPS = [
-  { key: 'member', label: '일반 회원', tiers: [], count: 1 },
-  { key: 'low', label: '브론즈(구매자) ~ 실버', tiers: ['브론즈', '실버'], count: 2 },
-  { key: 'mid', label: '골드 ~ 루비', tiers: ['골드', '루비'], count: 3 },
-  { key: 'high', label: '에메랄드 ~ 크리스탈', tiers: ['에메랄드', '크리스탈'], count: 4 },
+  { key: 'member', label: '일반 회원', tiers: [], count: 1, give: 1 },
+  { key: 'low', label: '브론즈(구매자) ~ 실버', tiers: ['브론즈', '실버'], count: 1, give: 2 },
+  { key: 'mid', label: '골드 ~ 루비', tiers: ['골드', '루비'], count: 1, give: 3 },
+  { key: 'high', label: '에메랄드 ~ 크리스탈', tiers: ['에메랄드', '크리스탈'], count: 1, give: 4 },
 ];
 // 그림에서 응모권이 다 나온 뒤에 글이 뜰 때까지 (밀리초)
 const REVEAL_DELAY = 3000;
@@ -70,8 +70,9 @@ const DEFAULT = {
   open: { image: 'default', fortune: true, love: true, money: true, health: true, work: false, extra: false },
   // 참여 규칙
   limits: Object.fromEntries(GROUPS.map((g) => [g.key, g.count])),
-  chance: [35, 30, 20, 10, 5], // 응모권 1~5장이 나올 확률 (합계 100)
-  rules: { choose: false, autoUse: false, multi: false, leftover: false, minAgeDays: 0, needRoleId: null, blockRoleId: null },
+  give: Object.fromEntries(GROUPS.map((g) => [g.key, [g.give, g.give]])), // 역할별 응모권 [최소, 최대]
+  chance: [35, 30, 20, 10, 5], // 역할별을 끄면 쓰는 확률: 응모권 1~5장 (합계 100)
+  rules: { byRole: true, choose: false, autoUse: false, multi: false, leftover: false, minAgeDays: 0, needRoleId: null, blockRoleId: null },
   dm: { win: true, lose: false, remind: false }, // 사용 DM 은 항상 보내요
   announce: { mention: true, tickets: false, live: true, gif: true },
   files: { banner: '', open: '' }, // 직접 올린 그림
@@ -168,14 +169,18 @@ const LUCK_NAMES = { love: '연애운', money: '재물운', health: '건강운',
 const COLORS = ['빨강', '주황', '노랑', '초록', '하늘색', '남색', '보라', '분홍', '하양', '금색'];
 const pick = (arr) => arr[crypto.randomInt(arr.length)];
 
-function rollTickets() {
+function rollTickets(member) {
+  if (data.rules.byRole) {
+    const [min, max] = data.give[groupOf(member).key];
+    return crypto.randomInt(min, max + 1);
+  }
   const total = data.chance.reduce((s, c) => s + c, 0);
   let r = crypto.randomInt(total);
   for (let k = 0; k < data.chance.length; k++) { if (r < data.chance[k]) return k + 1; r -= data.chance[k]; }
   return 1;
 }
-function fortuneText(n) {
-  const [level, line] = LEVELS[n];
+function fortuneText() {
+  const [level, line] = LEVELS[pick([1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 5])]; // 운세는 응모권 수와 상관없이 나와요
   const out = [`**총운 ${level}** ${line}`];
   for (const k of Object.keys(LUCK)) if (data.open[k]) out.push(`**${LUCK_NAMES[k]}** ${pick(LUCK[k])}`);
   if (data.open.extra) out.push(`**행운의 숫자** ${crypto.randomInt(1, 100)}  **행운의 색** ${pick(COLORS)}`);
@@ -205,6 +210,7 @@ function load() {
   }
   for (const [k, v] of Object.entries(OLD_TEXT)) if (d.text[k] === v) d.text[k] = DEFAULT.text[k];
   for (const p of Object.values(d.people)) { p.used = p.used || 0; p.bonus = p.bonus || 0; }
+  if (!raw.give) d.limits = clone(DEFAULT.limits); // 여는 횟수는 모두 한 번, 응모권 수만 역할별로
   for (const g of d.gifts) if (typeof g.rate !== 'number') g.rate = DEFAULT_RATE;
   // 바로 당첨이 생기기 전에 쓴 응모권은 결과를 못 받았으니 돌려줘요
   if (!raw.mode && !d.drawn && !d.drawing) for (const p of Object.values(d.people)) p.used = 0;
@@ -391,7 +397,8 @@ function panelContainer(preview = false) {
   else if (data.drawing) lines.push('**추첨하는 중이에요**');
   else if (soldOut()) lines.push('**상품이 모두 나갔어요**');
   else if (s.time && data.drawAt) lines.push(`**${isNow() ? '마감' : '추첨'}** <t:${unix(data.drawAt)}:f>`);
-  if (s.limits) lines.push(`**열기 횟수** ${GROUPS.map((g) => `${groupName(g)} ${data.limits[g.key]}번`).join(', ')}`);
+  const same = GROUPS.every((g) => data.limits[g.key] === data.limits.member);
+  if (s.limits) lines.push(same ? `**열기 횟수** 한 사람당 ${data.limits.member}번` : `**열기 횟수** ${GROUPS.map((g) => `${groupName(g)} ${data.limits[g.key]}번`).join(', ')}`);
   const t = totals();
   const nums = [s.people && `참여 ${t.people}명`, s.used && `사용된 응모권 ${data.rules.autoUse ? t.tickets : t.used}장`].filter(Boolean);
   if (nums.length) lines.push(nums.join(' · '));
@@ -482,20 +489,20 @@ async function openBag(i, client) {
   if (me.opens.length >= limit) {
     const g = groupOf(i.member);
     const next = GROUPS.slice(GROUPS.indexOf(g) + 1).find((x) => data.limits[x.key] > data.limits[g.key]);
-    const c = box().addTextDisplayComponents(txt(`복주머니 ${limit}번을 다 열었어요.\n남은 응모권은 ${heldOf(me)}장이에요.${next ? `\n-# ${groupName(next)} 등급은 ${data.limits[next.key]}번까지 열 수 있어요.` : ''}`));
+    const c = box().addTextDisplayComponents(txt(`${limit === 1 ? '복주머니는 한 번만 열 수 있어요.' : `복주머니 ${limit}번을 다 열었어요.`}\n남은 응모권은 ${heldOf(me)}장이에요.${next ? `\n-# ${groupName(next)} 등급은 ${data.limits[next.key]}번까지 열 수 있어요.` : ''}`));
     if (heldOf(me)) c.addActionRowComponents(row(btn('bag:use', data.text.useButton, Primary)));
     return i.reply({ components: [c], flags: V2 | EPH, allowedMentions: NO_PING });
   }
 
   // 결과를 먼저 저장해요 (연타하거나 봇이 재시작돼도 횟수가 안 꼬여요)
-  const n = rollTickets();
+  const n = rollTickets(i.member);
   me.name = displayName(i);
   me.tickets += n;
   me.opens.push({ at: Date.now(), n });
   data.people[uid] = me;
   save();
   schedulePanelUpdate(client);
-  log(client, uid, '복주머니 열기', [`나온 응모권 **${n}장**`, `열기 ${me.opens.length} / ${limit}번 · 가진 응모권 ${heldOf(me)}장`]);
+  log(client, uid, '복주머니 열기', [`나온 응모권 **${n}장**`, `${limit > 1 ? `열기 ${me.opens.length} / ${limit}번 · ` : ''}가진 응모권 ${heldOf(me)}장`]);
 
   const view = { n, held: heldOf(me), left: limit - me.opens.length };
   await i.deferReply({ flags: EPH });
@@ -517,8 +524,8 @@ async function openBag(i, client) {
 
 function resultContainer(f, { n, held, left }, preview = false) {
   const c = addImage(box(), f);
-  c.addTextDisplayComponents(txt(`## 응모권 ${n}장이 나왔어요${data.open.fortune ? `\n${fortuneText(n)}` : ''}`));
-  c.addTextDisplayComponents(txt(`-# 가진 응모권 ${held}장 · 남은 열기 ${left}번`));
+  c.addTextDisplayComponents(txt(`## 응모권 ${n}장이 나왔어요${data.open.fortune ? `\n${fortuneText()}` : ''}`));
+  c.addTextDisplayComponents(txt(`-# 가진 응모권 ${held}장${left > 0 ? ` · 남은 열기 ${left}번` : ''}`));
   const b = [btn('bag:use', data.text.useButton, Primary).setDisabled(preview)];
   if (left > 0) b.push(btn('bag:open', '한 번 더 열기').setDisabled(preview));
   c.addActionRowComponents(row(...b));
@@ -879,7 +886,7 @@ const TOGGLES = {
   'show.people': ['참여 인원', 'panel'], 'show.used': ['사용된 응모권', 'panel'], 'show.winners': ['당첨자', 'panel'],
   'open.fortune': ['운세', 'fortune'], 'open.love': ['연애운', 'fortune'], 'open.money': ['재물운', 'fortune'], 'open.health': ['건강운', 'fortune'],
   'open.work': ['공부·일운', 'fortune'], 'open.extra': ['행운의 숫자·색', 'fortune'],
-  'rules.choose': ['사용할 장수 고르기', 'rules'], 'rules.multi': ['여러 번 당첨', 'rules'], 'rules.autoUse': ['안 쓴 응모권도 추첨', 'rules'],
+  'rules.byRole': ['역할별 응모권', 'rules'], 'rules.choose': ['사용할 장수 고르기', 'rules'], 'rules.multi': ['여러 번 당첨', 'rules'], 'rules.autoUse': ['안 쓴 응모권도 추첨', 'rules'],
   'dm.win': ['당첨 DM', 'dm'], 'dm.lose': ['미당첨 DM', 'dm'], 'dm.remind': ['1시간 전 알림 DM', 'dm'],
   'announce.gif': ['결과 GIF', 'draw'], 'announce.live': ['당첨되면 바로 발표', 'draw'], 'announce.mention': ['당첨자 멘션', 'draw'], 'announce.tickets': ['응모권 수 표시', 'draw'], 'rules.leftover': ['마감 때 남은 상품 추첨', 'draw'],
 };
@@ -888,6 +895,7 @@ const toggle = (k) => btn(`bag:set:toggle:${k}`, `${TOGGLES[k][0]} ${getKey(k) ?
 const toggles = (page) => Object.keys(TOGGLES).filter((k) => TOGGLES[k][1] === page).map(toggle);
 function addRows(c, list) { for (let k = 0; k < list.length; k += 5) c.addActionRowComponents(row(...list.slice(k, k + 5))); }
 const ch = (id, none) => (id ? `<#${id}>` : none);
+const giveText = (k) => [...new Set(data.give[k])].join('~');
 const TEXT_CHANNELS = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
 const channelMenu = (id, label) => row(new ChannelSelectMenuBuilder().setCustomId(id).setPlaceholder(label).setChannelTypes(...TEXT_CHANNELS));
 
@@ -952,13 +960,15 @@ const VIEWS = {
   rules(c) {
     const r = data.rules;
     c.addTextDisplayComponents(txt([
-      `**열기 횟수** ${GROUPS.map((g) => `${g.label} ${data.limits[g.key]}번`).join(', ')}`,
-      `**응모권 확률** ${data.chance.map((p, k) => `${k + 1}장 ${p}%`).join(', ')}`,
+      `**열기 횟수** ${GROUPS.every((g) => data.limits[g.key] === data.limits.member) ? `모두 ${data.limits.member}번` : GROUPS.map((g) => `${g.label} ${data.limits[g.key]}번`).join(', ')}`,
+      r.byRole
+        ? `**한 번 열 때 나오는 응모권** ${GROUPS.map((g) => `${g.label} ${giveText(g.key)}장`).join(', ')}${GROUPS.some((g) => data.limits[g.key] > 1) ? `\n**다 열면 모이는 응모권** ${GROUPS.map((g) => `${g.label} ${data.give[g.key].map((n) => n * data.limits[g.key]).filter((n, k, a) => a.indexOf(n) === k).join('~')}장`).join(', ')}` : ''}`
+        : `**응모권 확률** ${data.chance.map((p, k) => `${k + 1}장 ${p}%`).join(', ')}`,
       `**계정 나이 제한** ${r.minAgeDays ? `만든 지 ${r.minAgeDays}일 이상` : '없음'}`,
       `**참여할 수 있는 역할** ${r.needRoleId ? `<@&${r.needRoleId}>` : '모두'}`,
       `**참여할 수 없는 역할** ${r.blockRoleId ? `<@&${r.blockRoleId}>` : '없음'}`,
     ].join('\n')));
-    c.addActionRowComponents(row(btn('bag:set:limits', '열기 횟수'), btn('bag:set:chance', '응모권 확률'), btn('bag:set:age', '계정 나이 제한')));
+    c.addActionRowComponents(row(btn('bag:set:limits', '열기 횟수'), r.byRole ? btn('bag:set:give', '역할별 응모권 수') : btn('bag:set:chance', '응모권 확률'), btn('bag:set:age', '계정 나이 제한')));
     c.addActionRowComponents(row(...toggles('rules')));
     c.addActionRowComponents(row(new RoleSelectMenuBuilder().setCustomId('bag:set:needrole').setPlaceholder('이 역할만 참여 (비우면 모두)').setMinValues(0).setMaxValues(1)));
     c.addActionRowComponents(row(new RoleSelectMenuBuilder().setCustomId('bag:set:blockrole').setPlaceholder('이 역할은 참여 못 하게 (비우면 없음)').setMinValues(0).setMaxValues(1)));
@@ -1123,6 +1133,7 @@ async function handleSettingsButton(i, client) {
       return done('gifts', `${gift.name} 상품을 삭제했어요.`);
     case 'time': return i.showModal(modal('bag:modal:time', isNow() ? '마감 시간' : '추첨 시간', input('time', `한국시간 (예: 2027-01-03 21:00)${isNow() ? ', 비우면 없음' : ''}`, data.drawAt ? kstInput(data.drawAt) : '', false, 16, !isNow())));
     case 'limits': return i.showModal(modal('bag:modal:limits', '등급별 열기 횟수 (0~20)', ...GROUPS.map((g) => input(g.key, g.label, data.limits[g.key], false, 2))));
+    case 'give': return i.showModal(modal('bag:modal:give', '한 번 열 때 나오는 응모권 (1~5장)', ...GROUPS.map((g) => input(g.key, `${g.label} (예: 3 또는 2~3)`, giveText(g.key), false, 5))));
     case 'chance': return i.showModal(modal('bag:modal:chance', '응모권 확률 (합계 100)', ...data.chance.map((p, k) => input(`c${k}`, `${k + 1}장이 나올 확률 (%)`, p, false, 3))));
     case 'age': return i.showModal(modal('bag:modal:age', '계정 나이 제한', input('days', '디스코드 계정을 만든 지 며칠 이상 (0이면 제한 없음)', data.rules.minAgeDays, false, 4)));
     case 'color': return i.showModal(modal('bag:modal:color', '패널 색', input('color', '색 코드 (예: #E2483D)', data.color, false, 7)));
@@ -1140,9 +1151,9 @@ async function handleSettingsButton(i, client) {
       await i.deferReply({ flags: EPH });
       const f = bannerFile();
       await i.editReply({ components: [panelContainer(true)], flags: V2, files: filesOf(f), allowedMentions: NO_PING });
-      const n = rollTickets(); // 기록에는 안 남아요
+      const n = rollTickets(i.member); // 기록에는 안 남아요
       const o = openFile(n);
-      await i.followUp({ components: [resultContainer(o, { n, held: n, left: 1 }, true)], flags: V2 | EPH, files: filesOf(o) });
+      await i.followUp({ components: [resultContainer(o, { n, held: n, left: 0 }, true)], flags: V2 | EPH, files: filesOf(o) });
       await i.followUp({ components: [useContainer({ tickets: n, used: 0 }, n, true)], flags: V2 | EPH });
       if (!isNow()) return;
       for (const w of [{ gift: data.gifts[0]?.name || '상품 이름' }, null]) { // 당첨 / 꽝
@@ -1283,6 +1294,16 @@ async function handleModal(i, client) {
     if (Object.values(next).includes(null)) return fail('rules', '횟수는 0에서 20 사이 숫자로 넣어주세요.');
     data.limits = next;
     return done('rules', '열기 횟수를 바꿨어요.');
+  }
+  if (act === 'give') {
+    const next = {};
+    for (const g of GROUPS) {
+      const m = val(g.key).match(/^([1-5])(?:\s*[~-]\s*([1-5]))?$/);
+      if (!m || (m[2] && Number(m[2]) < Number(m[1]))) return fail('rules', '응모권 수는 1에서 5 사이로 넣어주세요. 예: 3 또는 2~3');
+      next[g.key] = [Number(m[1]), Number(m[2] || m[1])];
+    }
+    data.give = next;
+    return done('rules', '역할별 응모권 수를 바꿨어요.');
   }
   if (act === 'chance') {
     const next = data.chance.map((_, k) => num(`c${k}`, 100));
