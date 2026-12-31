@@ -49,6 +49,12 @@ const MODE_TEXT = {
   },
 };
 
+// 바로 당첨은 끝났고 마감 때 추첨할 상품만 남았을 때 쓰는 문구 (기본 문구를 쓰고 있을 때만)
+const LATE_TEXT = {
+  description: '복주머니에서 나온 응모권을 사용하면 마감 때 추첨에 들어가요.',
+  confirmDesc: '사용한 응모권은 마감 때 추첨에 들어가고 되돌릴 수 없어요.',
+};
+
 const DEFAULT = {
   mode: 'now', // now: 응모권을 쓰면 바로 당첨 / draw: 마감 때 추첨
   drawAt: null, // 추첨(마감) 시간. 바로 당첨 방식에서는 없어도 돼요
@@ -292,10 +298,16 @@ const alive = (g) => stockOf(g) > 0 && (g.rate > 0 || (!g.unlimited && hasLeftov
 const soldOut = () => isNow() && data.gifts.length > 0 && !data.gifts.some(alive);
 const noStock = () => !data.gifts.some((g) => stockOf(g) > 0); // 확률만 0이라 못 받는 경우와 구별해요
 const wonLimited = (uid) => data.winners.some((w) => w.id === uid && !w.unlimited);
-// 이 사람이 더 받을 수 있는 상품이 있는지. 없으면 응모권을 못 쓰게 해서 헛되이 쓰지 않게 해요
-const canWin = (uid) => !isNow() || data.gifts.some((g) => alive(g) && (g.unlimited
+// 지금 바로 당첨될 수 있는지 / 마감 때 추첨에 들어갈 수 있는지
+const canInstant = (uid) => data.gifts.some((g) => stockOf(g) > 0 && g.rate > 0 && (g.unlimited
   ? !data.winners.some((w) => w.id === uid && w.giftId === g.id)
   : data.rules.multi || !wonLimited(uid)));
+const lateStock = () => isNow() && hasLeftoverDraw() && data.gifts.some((g) => !g.unlimited && stockOf(g) > 0);
+const canLate = (uid) => lateStock() && !wonLimited(uid) && !data.excluded.includes(uid);
+// 더 받을 수 있는 게 없으면 응모권을 못 쓰게 해서 헛되이 쓰지 않게 해요
+const canWin = (uid) => !isNow() || canInstant(uid) || canLate(uid);
+const lateOnly = () => lateStock() && !data.gifts.some((g) => stockOf(g) > 0 && g.rate > 0); // 마감 추첨만 남은 상태
+const textOf = (k) => (lateOnly() && data.text[k] === MODE_TEXT.now[k] ? LATE_TEXT[k] : data.text[k]);
 const timeUp = () => !!data.drawAt && Date.now() >= drawMs();
 // 상품이 다 나가도 계속 뽑기: 이때는 꽝만 나오니까 응모권을 쓰기 전 확인창에서 꼭 알려줘요
 const forFun = () => data.rules.fun && soldOut();
@@ -380,7 +392,7 @@ const imageKey = (f) => (f ? crypto.createHash('sha1').update(fs.readFileSync(f.
 // ---------- 결과 GIF ----------
 // 사용한 장수만큼 하나씩 까지는 GIF 를 한 번만 만들어서 데이터 폴더에 저장해둬요
 // opt: { names: 당첨된 상품 이름들 (비면 전부 꽝), count: 사용한 장수 }
-const resultName = (opt) => `newyear-result-${crypto.createHash('sha1').update(JSON.stringify([bagArt.VERSION, opt.names, Math.min(opt.count, bagArt.MAX_SHOWN)])).digest('hex').slice(0, 16)}.gif`;
+const resultName = (opt) => `newyear-result-${crypto.createHash('sha1').update(JSON.stringify([bagArt.VERSION, opt.names, Math.min(opt.count, bagArt.MAX_SHOWN), !!opt.entry])).digest('hex').slice(0, 16)}.gif`;
 const making = new Map();
 function makeGif(opt) {
   const file = resultName(opt);
@@ -414,7 +426,7 @@ function makeGif(opt) {
 }
 async function resultGif(opt) {
   if (!data.announce.gif) return null;
-  if (!opt.names.length && opt.count === 1) return asset(__dirname, 'bag-lose.gif') || makeGif(opt);
+  if (!opt.names.length && opt.count === 1 && !opt.entry) return asset(__dirname, 'bag-lose.gif') || makeGif(opt);
   return makeGif(opt);
 }
 // 자주 나올 GIF 를 미리 만들어두고, 이제 안 쓰는 GIF 는 지워요
@@ -422,7 +434,7 @@ let warming = null;
 function warmUp() {
   if (!isNow() || !data.announce.gif) return;
   const counts = new Set(data.rules.byRole ? Object.values(data.give).flatMap(([min, max]) => Array.from({ length: max - min + 1 }, (_, k) => min + k)) : [1, 2, 3, 4, 5]);
-  const list = [...counts].flatMap((count) => [{ names: [], count }, ...data.gifts.slice(0, 5).map((g) => ({ names: [g.name], count }))]);
+  const list = [...counts].flatMap((count) => [{ names: [], count }, ...(lateStock() ? [{ names: [], count, entry: true }] : []), ...data.gifts.slice(0, 5).map((g) => ({ names: [g.name], count }))]);
   const job = Symbol('warm');
   warming = job;
   (async () => {
@@ -467,7 +479,7 @@ function winnerList(max) {
 function panelContainer(preview = false) {
   const s = data.show;
   const c = addImage(box(), bannerFile());
-  c.addTextDisplayComponents(txt(`## ${data.text.title}\n${data.text.description}`));
+  c.addTextDisplayComponents(txt(`## ${data.text.title}\n${textOf('description')}`));
 
   const lines = [];
   const gifts = data.gifts.map((g) => {
@@ -478,7 +490,7 @@ function panelContainer(preview = false) {
   if (data.drawn) lines.push(isNow() ? '**이벤트가 끝났어요**' : '**추첨이 끝났어요**');
   else if (data.drawing) lines.push('**추첨하는 중이에요**');
   else if (soldOut() && (s.sold || !forFun())) lines.push(noStock() ? '**상품이 모두 나갔어요**' : '**지금은 당첨될 수 있는 상품이 없어요**');
-  else if (s.time && data.drawAt) lines.push(`**${isNow() ? '마감' : '추첨'}** <t:${unix(data.drawAt)}:f>`);
+  else if (s.time && data.drawAt) lines.push(`**${isNow() && !lateOnly() ? '마감' : '추첨'}** <t:${unix(data.drawAt)}:f>`);
   const same = GROUPS.every((g) => data.limits[g.key] === data.limits.member);
   if (s.limits) lines.push(same ? `**열기 횟수** 한 사람당 ${data.limits.member}번` : `**열기 횟수** ${GROUPS.map((g) => `${groupName(g)} ${data.limits[g.key]}번`).join(', ')}`);
   const t = totals();
@@ -620,7 +632,7 @@ const using = new Set(); // DM 을 보내는 중인 사람 (두 번 눌러도 �
 function useContainer(p, count, preview = false) {
   const held = heldOf(p);
   const fun = forFun();
-  const c = box().addTextDisplayComponents(txt(`## ${data.text.confirm}\n${fun ? '**지금은 남은 상품이 없어서 재미로만 뽑을 수 있어요.** 사용한 응모권은 돌아오지 않아요.' : data.text.confirmDesc}`));
+  const c = box().addTextDisplayComponents(txt(`## ${data.text.confirm}\n${fun ? '**지금은 남은 상품이 없어서 재미로만 뽑을 수 있어요.** 사용한 응모권은 돌아오지 않아요.' : textOf('confirmDesc')}`));
   c.addTextDisplayComponents(txt(`사용할 응모권 **${count}장** · 가진 응모권 ${held}장${p.used ? ` · 이미 사용한 응모권 ${p.used}장` : ''}\n-# 사용하면 확인 DM이 가요. DM이 막혀 있으면 사용할 수 없어요.`));
   if (data.rules.choose && held > 1) {
     const max = Math.min(held, 25);
@@ -700,7 +712,10 @@ async function useTickets(i, client, count, knowsFun) {
     }
     now.used += count;
     now.name = displayName(i);
-    if (isNow()) return await playNow(i, client, dm, count, rollWins(uid, count));
+    if (isNow()) {
+      const chance = canInstant(uid); // 바로 당첨될 기회가 있었는지
+      return await playNow(i, client, dm, count, rollWins(uid, count), chance);
+    }
     save();
     schedulePanelUpdate(client);
     log(client, uid, '응모권 사용', [`사용한 응모권 **${count}장**`, `총 사용 ${now.used}장 · 남은 응모권 ${heldOf(now)}장`], LOG_USE);
@@ -733,14 +748,17 @@ function rollWins(uid, count) {
   return wins;
 }
 
-async function playNow(i, client, dm, count, wins) {
+async function playNow(i, client, dm, count, wins, chance) {
   const uid = i.user.id;
+  const late = !wins.length && canLate(uid); // 마감 때 추첨에 들어가는지
+  const entry = late && !chance;
+  const when = data.drawAt ? `<t:${unix(data.drawAt)}:f>` : '마감 때';
   const me = data.people[uid];
   const names = wins.map((w) => w.gift).join(', ').slice(0, 500);
-  log(client, uid, wins.length ? '응모권 사용 · 당첨' : '응모권 사용 · 꽝', [...(wins.length ? [`당첨 상품 **${names}**`] : []), `사용한 응모권 **${count}장**`, `총 사용 ${me.used}장 · 남은 응모권 ${heldOf(me)}장`], wins.length ? LOG_WIN : LOG_LOSE);
+  log(client, uid, wins.length ? '응모권 사용 · 당첨' : entry ? '응모권 사용 · 마감 추첨 응모' : '응모권 사용 · 꽝', [...(wins.length ? [`당첨 상품 **${names}**`] : []), `사용한 응모권 **${count}장**`, `총 사용 ${me.used}장 · 남은 응모권 ${heldOf(me)}장`], wins.length ? LOG_WIN : entry ? LOG_USE : LOG_LOSE);
   try {
     const c = (f) => addImage(box(), f);
-    const opt = { names: [...new Set(wins.map((w) => w.gift))], count };
+    const opt = { names: [...new Set(wins.map((w) => w.gift))], count, ...(entry ? { entry: true } : {}) };
     while (opt.names.length < wins.length && opt.names.length) opt.names.push(opt.names[0]); // 같은 상품이 여러 개 나온 경우
     const f = await resultGif(opt);
     let shown = false;
@@ -754,7 +772,8 @@ async function playNow(i, client, dm, count, wins) {
     const end = (img) => {
       const out = c(img).addTextDisplayComponents(txt(wins.length
         ? `## 축하해요! ${names} 당첨\n${[...new Set(wins.map((w) => w.desc))].filter(Boolean).join('\n').slice(0, 2000) || '당첨 내용은 DM으로 보내드려요.'}`
-        : `## 꽝\n응모권 ${count}장을 사용했어요.`));
+        : entry ? `## 마감 추첨에 들어갔어요\n응모권 ${count}장을 사용했어요. 추첨은 ${when}에 하고, 당첨되면 DM으로 알려드려요.`
+          : `## 꽝\n응모권 ${count}장을 사용했어요.${late ? `\n${when}에 하는 마감 추첨에는 들어가 있어요.` : ''}`));
       out.addTextDisplayComponents(txt(`-# 남은 응모권 ${heldOf(me)}장`));
       const b = [];
       if (heldOf(me) && !isOver() && canPlay(uid)) b.push(btn('bag:use', data.text.useButton, Primary));
@@ -768,7 +787,7 @@ async function playNow(i, client, dm, count, wins) {
     console.error('[복주머니] 결과 보여주기 실패:', err.message); // 결과는 이미 저장됐고 DM 으로도 가요
   }
   schedulePanelUpdate(client, 0);
-  await dm.edit(useDm(uid, count, me.used, wins.length ? `${names} 당첨` : '꽝')).catch(() => {});
+  await dm.edit(useDm(uid, count, me.used, wins.length ? `${names} 당첨` : entry ? `마감 추첨에 들어갔어요. ${when}에 추첨해요.` : `꽝${late ? ` (${when} 마감 추첨에는 들어가 있어요)` : ''}`)).catch(() => {});
   for (const w of wins) await tellWinner(client, w);
 }
 
@@ -911,7 +930,7 @@ async function sendResults(client) {
       const w = data.winners.find((x) => x.id === uid && !x.told);
       if (!w && (p.resultDm || !entryOf(p))) continue;
       if (w) { w.told = true; save(); await giveRole(client, w); }
-      if (!(w ? data.dm.win : data.dm.lose && !isNow())) continue; // 바로 당첨 방식의 꽝은 이미 알려줬어요
+      if (!(w ? data.dm.win : data.dm.lose && (!isNow() || data.rules.leftover))) continue; // 바로 당첨 방식의 꽝은 이미 알려줬어요
       const ok = await sendDm(client, uid, w ? winDm(uid, w) : loseDm(uid));
       if (!ok && w) failed.push(uid);
       p.resultDm = true;
@@ -1045,7 +1064,7 @@ const VIEWS = {
   },
   gifts(c, state) {
     c.addTextDisplayComponents(txt((data.gifts.length
-      ? data.gifts.map((g, k) => `${k + 1}. **${g.name}** ${amount(g)}${isNow() ? ` · 응모권 1장당 ${g.rate}%` : ''}${g.roleId ? ` · <@&${g.roleId}> 자동 지급` : ''}${g.hidden ? ' · 숨김' : ''}`).join('\n')
+      ? data.gifts.map((g, k) => `${k + 1}. **${g.name}** ${amount(g)}${isNow() ? (!g.rate && !g.unlimited && hasLeftoverDraw() ? ' · 마감 때 추첨' : ` · 응모권 1장당 ${g.rate}%`) : ''}${g.roleId ? ` · <@&${g.roleId}> 자동 지급` : ''}${g.hidden ? ' · 숨김' : ''}`).join('\n')
       : '아직 상품이 없어요.').slice(0, 2400)));
     const rate = data.gifts.reduce((n, g) => n + (!g.unlimited && stockOf(g) ? g.rate : 0), 0);
     const left = data.gifts.reduce((n, g) => n + (!g.unlimited && g.rate ? stockOf(g) : 0), 0);
@@ -1121,7 +1140,7 @@ const VIEWS = {
     c.addActionRowComponents(row(new StringSelectMenuBuilder().setCustomId('bag:set:mode').setPlaceholder('당첨 방식').setDisabled(data.drawn || data.drawing).addOptions(
       { label: '당첨 방식: 응모권을 쓰면 바로 당첨', description: '상품 이름이나 꽝이 GIF로 바로 나와요', value: 'now', default: isNow() },
       { label: '당첨 방식: 마감 때 추첨', description: '정한 시간에 사용한 응모권으로 추첨해요', value: 'draw', default: !isNow() })));
-    addRows(c, [btn('bag:set:time', isNow() ? '마감 시간' : '추첨 시간', Primary), ...toggles('draw').filter((_, k) => isNow() || ![0, 1, 2, 5].includes(k)), btn('bag:set:text:result', '발표 문구')]);
+    addRows(c, [btn('bag:set:time', isNow() ? '마감 시간' : '추첨 시간', Primary), ...toggles('draw').filter((_, k) => isNow() || ![0, 1, 2, 5].includes(k)), btn('bag:set:text:result', '발표 문구'), ...(isNow() ? [btn('bag:set:lateadd', '마감 추첨 상품 넣기', Success)] : [])]);
     c.addActionRowComponents(channelMenu('bag:set:resultch', '발표 채널 선택'));
     c.addActionRowComponents(channelMenu('bag:set:logch', '기록 채널 선택'));
     c.addActionRowComponents(row(
@@ -1280,8 +1299,9 @@ async function handleSettingsButton(i, client) {
       await i.followUp({ components: [resultContainer(o, { n, held: n, left: 0 }, true)], flags: V2 | EPH, files: filesOf(o) });
       await i.followUp({ components: [useContainer({ tickets: n, used: 0 }, n, true)], flags: V2 | EPH });
       if (!isNow()) return;
-      for (const names of [[data.gifts[0]?.name || '상품 이름'], []]) { // 당첨 / 꽝
-        const r = await resultGif({ names, count: n });
+      const shows = lateOnly() ? [{ names: [], entry: true }] : [{ names: [data.gifts[0]?.name || '상품 이름'] }, { names: [] }]; // 응모 완료 또는 당첨 / 꽝
+      for (const o of shows) {
+        const r = await resultGif({ ...o, count: n });
         if (r) await i.followUp({ components: [addImage(box(), r)], flags: V2 | EPH, files: [r] });
       }
       return;
@@ -1318,6 +1338,9 @@ async function handleSettingsButton(i, client) {
       await i.deferUpdate();
       return i.editReply(settingsView('draw', { note: await reroll(client, arg) }));
     }
+    case 'lateadd': return i.showModal(modal('bag:modal:lateadd', '마감 추첨 상품 넣기',
+      input('name', '상품 이름 (예: 100 로벅스)', '', false, 80), input('count', '몇 명 뽑을지', 1, false, 3),
+      input('time', '추첨 시간 (예: 1월 3일 23:59)', data.drawAt && !timeUp() ? kstInput(data.drawAt) : '', false, 40), input('desc', '받는 방법 (당첨 발표와 DM에 같이 나와요)', '', true, 300, false)));
     case 'giveall': return i.showModal(modal('bag:modal:giveall', '모두에게 응모권 더 주기', input('n', `참여자 ${Object.keys(data.people).length}명에게 한 사람당 몇 장 (1~5)`, 1, false, 1)));
     case 'useredit': {
       const p = data.people[arg] || { tickets: 0, used: 0, bonus: 0 };
@@ -1481,6 +1504,23 @@ async function handleModal(i, client) {
     const base = defaultText();
     for (const [k] of f.fields) data.text[k] = val(k) || base[k];
     return done(f.page, `${f.title} 문구를 바꿨어요.`);
+  }
+  if (act === 'lateadd') { // 마감 때 추첨할 상품 + 시간 + 설정을 한 번에
+    if (!isNow()) return fail('draw', '바로 당첨 방식에서만 쓰는 기능이에요.');
+    if (data.drawing || busy) return fail('draw', '지금 추첨하는 중이에요. 잠시 후 다시 해주세요.');
+    if (data.gifts.length >= 25) return fail('gifts', '상품은 25개까지 넣을 수 있어요.');
+    const count = num('count', 100);
+    if (!count) return fail('draw', '몇 명 뽑을지 1에서 100 사이 숫자로 넣어주세요.');
+    const w = parseWhen(val('time'));
+    if (w.error) return fail('draw', w.error);
+    if (w.date.getTime() <= Date.now()) return fail('draw', `${kstText(w.date)}은 이미 지난 시간이에요. 앞으로 올 시간으로 넣어주세요.`);
+    if (data.drawn) { Object.assign(data, { drawn: false, announced: false, notified: false }); for (const x of data.winners) delete x.late; }
+    data.gifts.push({ id: Date.now(), name: val('name'), desc: val('desc'), count, rate: 0, unlimited: false, hidden: false });
+    data.rules.leftover = true;
+    data.drawAt = w.date.toISOString();
+    data.reminded = false;
+    warmUp();
+    return done('draw', `**${kstText(data.drawAt)}**에 ${val('name')} ${count}명을 추첨해요. 이미 응모권을 사용한 사람도 추첨에 들어가요.`);
   }
   if (act === 'giveall') {
     if (locked) return fail('people', '이벤트가 끝나서 줄 수 없어요.');
