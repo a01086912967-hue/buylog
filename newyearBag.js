@@ -329,11 +329,12 @@ const filesOf = (f) => (f ? [f] : []);
 const imageKey = (f) => (f ? crypto.createHash('sha1').update(fs.readFileSync(f.attachment)).digest('hex') : 'none');
 
 // ---------- 결과 GIF ----------
-// 상품마다 이름이 들어간 GIF 를 한 번만 만들어서 데이터 폴더에 저장해둬요
-const resultName = (name) => `newyear-win-${crypto.createHash('sha1').update(`${bagArt.VERSION}|${name}`).digest('hex').slice(0, 16)}.gif`;
+// 사용한 장수만큼 하나씩 까지는 GIF 를 한 번만 만들어서 데이터 폴더에 저장해둬요
+// opt: { names: 당첨된 상품 이름들 (비면 전부 꽝), count: 사용한 장수 }
+const resultName = (opt) => `newyear-result-${crypto.createHash('sha1').update(JSON.stringify([bagArt.VERSION, opt.names, Math.min(opt.count, bagArt.MAX_SHOWN)])).digest('hex').slice(0, 16)}.gif`;
 const making = new Map();
-function winGif(name) {
-  const file = resultName(name);
+function makeGif(opt) {
+  const file = resultName(opt);
   const ready = asset(DATA_DIR, file);
   if (ready) return Promise.resolve(ready);
   if (making.has(file)) return making.get(file);
@@ -354,7 +355,7 @@ function winGif(name) {
     };
     const timer = setTimeout(() => done(null), 20000);
     try {
-      w = new Worker(path.join(__dirname, 'bagArt.js'), { workerData: { bagArt: { win: true, name } } });
+      w = new Worker(path.join(__dirname, 'bagArt.js'), { workerData: { bagArt: opt } });
       w.once('message', done);
       w.once('error', (err) => done({ ok: false, error: err.message }));
     } catch (err) { done({ ok: false, error: err.message }); }
@@ -362,8 +363,29 @@ function winGif(name) {
   making.set(file, job);
   return job;
 }
-const resultGif = (win) => (!data.announce.gif ? Promise.resolve(null) : win ? winGif(win.gift) : Promise.resolve(asset(__dirname, 'bag-lose.gif')));
-function warmUp() { if (isNow() && data.announce.gif) (async () => { for (const g of data.gifts) await winGif(g.name); })(); }
+async function resultGif(opt) {
+  if (!data.announce.gif) return null;
+  if (!opt.names.length && opt.count === 1) return asset(__dirname, 'bag-lose.gif') || makeGif(opt);
+  return makeGif(opt);
+}
+// 자주 나올 GIF 를 미리 만들어두고, 이제 안 쓰는 GIF 는 지워요
+let warming = null;
+function warmUp() {
+  if (!isNow() || !data.announce.gif) return;
+  const counts = new Set(data.rules.byRole ? Object.values(data.give).flatMap(([min, max]) => Array.from({ length: max - min + 1 }, (_, k) => min + k)) : [1, 2, 3, 4, 5]);
+  const list = [...counts].flatMap((count) => [{ names: [], count }, ...data.gifts.slice(0, 5).map((g) => ({ names: [g.name], count }))]);
+  const job = Symbol('warm');
+  warming = job;
+  (async () => {
+    try {
+      const keep = new Set(list.map(resultName));
+      for (const f of fs.existsSync(DATA_DIR) ? fs.readdirSync(DATA_DIR) : []) {
+        if (/^newyear-(win|result)-[0-9a-f]+\.gif$/.test(f) && !keep.has(f) && !making.has(f)) fs.rmSync(path.join(DATA_DIR, f), { force: true });
+      }
+    } catch (err) { console.error('[복주머니] 예전 GIF 정리 실패:', err.message); }
+    for (const opt of list) { if (warming !== job) return; await resultGif(opt); } // 설정이 또 바뀌면 새로 시작해요
+  })();
+}
 
 const IMAGE_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
 async function saveUpload(att, kind) {
@@ -654,14 +676,16 @@ async function playNow(i, client, dm, count, wins) {
   log(client, uid, wins.length ? '응모권 사용 · 당첨' : '응모권 사용 · 꽝', [...(wins.length ? [`당첨 상품 **${names}**`] : []), `사용한 응모권 **${count}장**`, `총 사용 ${me.used}장 · 남은 응모권 ${heldOf(me)}장`], wins.length ? LOG_WIN : LOG_LOSE);
   try {
     const c = (f) => addImage(box(), f);
-    const f = await resultGif(wins[0]);
+    const opt = { names: [...new Set(wins.map((w) => w.gift))], count };
+    while (opt.names.length < wins.length && opt.names.length) opt.names.push(opt.names[0]); // 같은 상품이 여러 개 나온 경우
+    const f = await resultGif(opt);
     let shown = false;
     if (f) {
       shown = await i.editReply({ components: [c(f)], flags: V2, files: [f], attachments: [] }).then(() => true, (err) => {
         console.error('[복주머니] 결과 그림 보내기 실패:', err.message);
         return false;
       });
-      if (shown) await sleep(bagArt.REVEAL_MS + 600);
+      if (shown) await sleep(bagArt.revealMs(opt) + 600);
     }
     const end = (img) => {
       const out = c(img).addTextDisplayComponents(txt(wins.length
@@ -1118,7 +1142,7 @@ async function handleSettingsButton(i, client) {
     case 'giftgif': {
       if (!gift) return show('gifts');
       await i.deferReply({ flags: EPH });
-      const f = await winGif(gift.name);
+      const f = await makeGif({ names: [gift.name], count: Math.max(...Object.values(data.give).map(([, max]) => max)) });
       return i.editReply({ components: [f ? addImage(box(), f) : box().addTextDisplayComponents(txt('GIF를 만들지 못했어요. 잠시 후 다시 눌러주세요.'))], flags: V2, files: filesOf(f) });
     }
     case 'giftup': {
@@ -1156,8 +1180,8 @@ async function handleSettingsButton(i, client) {
       await i.followUp({ components: [resultContainer(o, { n, held: n, left: 0 }, true)], flags: V2 | EPH, files: filesOf(o) });
       await i.followUp({ components: [useContainer({ tickets: n, used: 0 }, n, true)], flags: V2 | EPH });
       if (!isNow()) return;
-      for (const w of [{ gift: data.gifts[0]?.name || '상품 이름' }, null]) { // 당첨 / 꽝
-        const r = await resultGif(w);
+      for (const names of [[data.gifts[0]?.name || '상품 이름'], []]) { // 당첨 / 꽝
+        const r = await resultGif({ names, count: n });
         if (r) await i.followUp({ components: [addImage(box(), r)], flags: V2 | EPH, files: [r] });
       }
       return;
@@ -1303,6 +1327,7 @@ async function handleModal(i, client) {
       next[g.key] = [Number(m[1]), Number(m[2] || m[1])];
     }
     data.give = next;
+    warmUp();
     return done('rules', '역할별 응모권 수를 바꿨어요.');
   }
   if (act === 'chance') {
