@@ -14,7 +14,7 @@ const {
   ModalBuilder, TextInputBuilder, TextInputStyle, ChannelType, MessageFlags,
   ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SeparatorSpacingSize,
   StringSelectMenuBuilder, ChannelSelectMenuBuilder, RoleSelectMenuBuilder, UserSelectMenuBuilder,
-  MediaGalleryBuilder, MediaGalleryItemBuilder,
+  MediaGalleryBuilder, MediaGalleryItemBuilder, EmbedBuilder, escapeMarkdown,
 } = require('discord.js');
 const { TIER_ROLES, resolveGrade } = require('./roles');
 const { DATA_DIR } = require('./store'); // 다른 데이터와 같은 폴더 (Railway Volume)
@@ -270,6 +270,12 @@ function blockedReason(i) {
   if (minAgeDays && Date.now() - i.user.createdTimestamp < minAgeDays * 86400e3) return `디스코드 계정을 만든 지 ${minAgeDays}일이 지나야 참여할 수 있어요.`;
   return null;
 }
+// 알림 없이 멘션만 넣으면 "알 수 없는 유저"로 보일 수 있어서, 저장해둔 닉네임을 글자로 보여줘요
+function nameOf(uid) {
+  const name = String(data.people[uid]?.name || '').replace(/[<>]/g, '').trim().slice(0, 40);
+  return name ? escapeMarkdown(name) : `<@${uid}>`;
+}
+const displayName = (i) => i.member?.displayName || i.user.globalName || i.user.username;
 const totals = () => {
   const list = Object.values(data.people);
   return { people: list.length, tickets: list.reduce((s, p) => s + p.tickets, 0), used: list.reduce((s, p) => s + p.used, 0) };
@@ -389,7 +395,7 @@ function panelContainer(preview = false) {
   const t = totals();
   const nums = [s.people && `참여 ${t.people}명`, s.used && `사용된 응모권 ${data.rules.autoUse ? t.tickets : t.used}장`].filter(Boolean);
   if (nums.length) lines.push(nums.join(' · '));
-  if ((data.drawn || isNow()) && s.winners && data.winners.length) lines.push(`**당첨자**\n${data.winners.map((w) => `<@${w.id}> ${w.gift}`).join('\n')}`);
+  if ((data.drawn || isNow()) && s.winners && data.winners.length) lines.push(`**당첨자**\n${data.winners.map((w) => `${nameOf(w.id)} · ${w.gift}`).join('\n')}`);
   if (data.closed && !data.drawn) lines.push('-# 지금은 참여를 잠시 멈췄어요.');
   if (lines.length) c.addTextDisplayComponents(txt(lines.join('\n').slice(0, 2200)));
 
@@ -439,16 +445,25 @@ async function postPanel(client, channel) {
   }
 }
 
-// 기록 채널 (설정했을 때만)
-async function log(client, text) {
+// 기록 채널 (설정했을 때만). 임베드에 닉네임 · 아이디 · 프로필 사진을 직접 넣어요
+async function log(client, uid, title, lines = [], color = data.color) {
   if (!data.logChannelId) return;
   try {
-    const ch = await client.channels.fetch(data.logChannelId);
-    await ch.send({ components: [box().addTextDisplayComponents(txt(text))], flags: V2, allowedMentions: NO_PING });
+    const target = await client.channels.fetch(data.logChannelId);
+    const user = uid ? await client.users.fetch(uid).catch(() => null) : null;
+    const e = new EmbedBuilder().setColor(parseInt(color.slice(1), 16)).setTitle(title).setTimestamp();
+    if (lines.length) e.setDescription(lines.join('\n').slice(0, 4000));
+    if (uid) {
+      const nick = data.people[uid]?.name || user?.globalName || user?.username || '알 수 없음';
+      e.setAuthor({ name: `${nick}${user?.username ? ` (@${user.username})` : ''}`.slice(0, 256), iconURL: user?.displayAvatarURL?.({ size: 128 }) || undefined });
+      e.setFooter({ text: `유저 ID ${uid}` });
+    }
+    await target.send({ embeds: [e], allowedMentions: NO_PING });
   } catch (err) {
     console.error('[복주머니] 기록 실패:', err.message);
   }
 }
+const LOG_USE = '#4F8FDC'; const LOG_WIN = '#2FA36B'; const LOG_LOSE = '#8A97AB';
 
 // ---------- 복주머니 열기 ----------
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -474,13 +489,13 @@ async function openBag(i, client) {
 
   // 결과를 먼저 저장해요 (연타하거나 봇이 재시작돼도 횟수가 안 꼬여요)
   const n = rollTickets();
-  me.name = i.member?.displayName || i.user.globalName || i.user.username;
+  me.name = displayName(i);
   me.tickets += n;
   me.opens.push({ at: Date.now(), n });
   data.people[uid] = me;
   save();
   schedulePanelUpdate(client);
-  log(client, `<@${uid}> 복주머니 열기 · 응모권 ${n}장 (${me.opens.length}/${limit}번)`);
+  log(client, uid, '복주머니 열기', [`나온 응모권 **${n}장**`, `열기 ${me.opens.length} / ${limit}번 · 가진 응모권 ${heldOf(me)}장`]);
 
   const view = { n, held: heldOf(me), left: limit - me.opens.length };
   await i.deferReply({ flags: EPH });
@@ -592,10 +607,11 @@ async function useTickets(i, client, count) {
       return i.editReply(show('그 사이에 이벤트가 끝났거나 응모권 수가 바뀌었어요. 응모권은 사용되지 않았어요.'));
     }
     now.used += count;
+    now.name = displayName(i);
     if (isNow()) return await playNow(i, client, dm, count, rollWins(uid, count));
     save();
     schedulePanelUpdate(client);
-    log(client, `<@${uid}> 응모권 사용 · ${count}장 (총 ${now.used}장)`);
+    log(client, uid, '응모권 사용', [`사용한 응모권 **${count}장**`, `총 사용 ${now.used}장 · 남은 응모권 ${heldOf(now)}장`], LOG_USE);
     return i.editReply(show(`## 응모권 ${count}장을 사용했어요\n확인 DM을 보냈어요.${data.drawAt ? ` 추첨은 <t:${unix(data.drawAt)}:f>에 해요.` : ''}${heldOf(now) ? `\n-# 남은 응모권 ${heldOf(now)}장` : ''}`));
   } finally {
     using.delete(uid);
@@ -628,7 +644,7 @@ async function playNow(i, client, dm, count, wins) {
   const uid = i.user.id;
   const me = data.people[uid];
   const names = wins.map((w) => w.gift).join(', ').slice(0, 500);
-  log(client, `<@${uid}> 응모권 사용 · ${count}장 (총 ${me.used}장) · ${wins.length ? `**${names} 당첨**` : '꽝'}`);
+  log(client, uid, wins.length ? '응모권 사용 · 당첨' : '응모권 사용 · 꽝', [...(wins.length ? [`당첨 상품 **${names}**`] : []), `사용한 응모권 **${count}장**`, `총 사용 ${me.used}장 · 남은 응모권 ${heldOf(me)}장`], wins.length ? LOG_WIN : LOG_LOSE);
   try {
     const c = (f) => addImage(box(), f);
     const f = await resultGif(wins[0]);
@@ -667,14 +683,14 @@ async function tellWinner(client, w) {
   w.told = true;
   if (data.people[w.id]) data.people[w.id].resultDm = true;
   save();
-  if (data.dm.win && !(await sendDm(client, w.id, winDm(w.id, w)))) await log(client, `당첨 DM을 못 받은 사람: <@${w.id}>`);
+  if (data.dm.win && !(await sendDm(client, w.id, winDm(w.id, w)))) await log(client, w.id, '당첨 DM을 못 보냈어요', [`당첨 상품 **${w.gift}**`, 'DM이 막혀 있어요. 직접 연락해주세요.']);
   if (!data.announce.live) return;
   try {
     const target = await client.channels.fetch(data.resultChannelId || data.panel.channelId);
     await target.send({ components: [resultMessage([w])], flags: V2, allowedMentions: pingWinners([w.id]) });
   } catch (err) {
     console.error('[복주머니] 당첨 발표 실패:', err.message);
-    await log(client, `당첨 발표 글을 못 올렸어요. 발표 채널 권한을 확인해주세요.\n${winnerLine(w)}`);
+    await log(client, w.id, '당첨 발표 글을 못 올렸어요', [`당첨 상품 **${w.gift}**`, '발표 채널 권한을 확인해주세요.']);
   }
 }
 
@@ -744,7 +760,7 @@ async function draw(client) {
   if (data.announced && !data.notified) sendResults(client); // DM 은 뒤에서 천천히 보내요
 }
 
-const winnerLine = (w) => `<@${w.id}> **${w.gift}**${data.announce.tickets ? ` · 응모권 ${w.tickets}장` : ''}${w.desc ? `\n-# ${w.desc.replaceAll('\n', ' ')}` : ''}`;
+const winnerLine = (w) => `${nameOf(w.id)}${data.announce.mention && data.people[w.id]?.name ? ` (<@${w.id}>)` : ''} · **${w.gift}**${data.announce.tickets ? ` · 응모권 ${w.tickets}장` : ''}${w.desc ? `\n-# ${w.desc.replaceAll('\n', ' ')}` : ''}`;
 const pingWinners = (ids) => (data.announce.mention ? { users: ids.slice(0, 100) } : NO_PING);
 function resultMessage(winners) {
   const c = box();
@@ -781,7 +797,7 @@ async function sendResults(client) {
     }
     data.notified = true;
     save();
-    if (failed.length) await log(client, `당첨 DM을 못 받은 사람: ${failed.map((id) => `<@${id}>`).join(' ')}`);
+    if (failed.length) await log(client, null, '당첨 DM을 못 받은 사람', failed.map((id) => `${nameOf(id)} (${id})`));
   } finally {
     sending = false;
   }
@@ -821,9 +837,9 @@ async function reroll(client, uid) {
       await ch.send({ components: [box().addTextDisplayComponents(txt(`## 재추첨 결과\n${winnerLine(w)}`))], flags: V2, allowedMentions: pingWinners([p.id]) });
     } catch (err) {
       console.error('[복주머니] 재추첨 발표 실패:', err.message);
-      return `<@${p.id}>님으로 다시 뽑았는데 발표 글을 못 올렸어요. 채널 권한을 확인해주세요.`;
+      return `${nameOf(p.id)}님으로 다시 뽑았는데 발표 글을 못 올렸어요. 채널 권한을 확인해주세요.`;
     }
-    return `<@${p.id}>님으로 다시 뽑았어요.`;
+    return `${nameOf(p.id)}님으로 다시 뽑았어요.`;
   } finally {
     busy = false;
   }
@@ -834,7 +850,7 @@ function cancelWin(uid) {
   if (idx < 0) return '그 당첨자를 찾을 수 없어요.';
   const [w] = data.winners.splice(idx, 1);
   if (!isNow()) data.excluded.push(uid);
-  return `<@${uid}>님의 ${w.gift} 당첨을 취소했어요.${isNow() && !data.drawn ? ' 상품은 다시 나올 수 있어요.' : ''}`;
+  return `${nameOf(uid)}님의 ${w.gift} 당첨을 취소했어요.${isNow() && !data.drawn ? ' 상품은 다시 나올 수 있어요.' : ''}`;
 }
 
 // ---------- 설정 패널 (/새해설정) ----------
@@ -968,7 +984,7 @@ const VIEWS = {
       `**${isNow() ? '마감 시간' : '추첨 시간'}** ${data.drawAt ? kstInput(data.drawAt) : isNow() ? '없음 (상품이 다 나가면 끝나요)' : '아직 안 정함'}`,
       `**발표 채널** ${ch(data.resultChannelId, '패널 채널과 같음')}`,
       `**기록 채널** ${ch(data.logChannelId, '없음')} (열기와 사용 기록)`,
-      ...(data.drawn || data.winners.length ? [`**당첨자**\n${data.winners.map((w) => `<@${w.id}> ${w.gift}`).join('\n') || '없음'}`] : []),
+      ...(data.drawn || data.winners.length ? [`**당첨자**\n${data.winners.map((w) => `${nameOf(w.id)} · ${w.gift}`).join('\n') || '없음'}`] : []),
     ].join('\n').slice(0, 2400)));
     c.addActionRowComponents(row(new StringSelectMenuBuilder().setCustomId('bag:set:mode').setPlaceholder('당첨 방식').setDisabled(data.drawn || data.drawing).addOptions(
       { label: '당첨 방식: 응모권을 쓰면 바로 당첨', description: '상품 이름이나 꽝이 GIF로 바로 나와요', value: 'now', default: isNow() },
@@ -982,7 +998,7 @@ const VIEWS = {
       btn('bag:set:drawask', isNow() ? '지금 끝내기' : '지금 추첨', Danger).setDisabled(data.drawn || data.drawing),
     ));
     if (state.winner && data.winners.some((w) => w.id === state.winner)) {
-      c.addTextDisplayComponents(txt(`<@${state.winner}> 당첨자를 어떻게 할까요?`));
+      c.addTextDisplayComponents(txt(`${nameOf(state.winner)} 당첨자를 어떻게 할까요?`));
       c.addActionRowComponents(row(btn(`bag:set:rerollask:${state.winner}`, '다른 사람으로 다시 뽑기', Danger), btn(`bag:set:cancelask:${state.winner}`, '당첨 취소', Danger), btn('bag:set:page:draw', '닫기')));
     } else if (data.winners.length) {
       const seen = data.winners.filter((w, k) => data.winners.findIndex((x) => x.id === w.id) === k);
@@ -998,12 +1014,12 @@ const VIEWS = {
   people(c, state) {
     const list = Object.entries(data.people).sort((a, b) => b[1].tickets - a[1].tickets);
     c.addTextDisplayComponents(txt(list.length
-      ? `**참여자 ${list.length}명**\n${list.slice(0, 30).map(([id, p]) => `<@${id}> 받음 ${p.tickets}장, 사용 ${p.used}장`).join('\n')}${list.length > 30 ? `\n-# 외 ${list.length - 30}명` : ''}`
+      ? `**참여자 ${list.length}명**\n${list.slice(0, 30).map(([id, p]) => `${nameOf(id)} · 받음 ${p.tickets}장, 사용 ${p.used}장`).join('\n')}${list.length > 30 ? `\n-# 외 ${list.length - 30}명` : ''}`
       : '아직 참여자가 없어요.'));
     c.addActionRowComponents(row(new UserSelectMenuBuilder().setCustomId('bag:set:user').setPlaceholder('응모권을 확인하거나 바꿀 유저 선택')));
     if (state.uid) {
       const p = data.people[state.uid] || { tickets: 0, used: 0, bonus: 0, opens: [] };
-      c.addTextDisplayComponents(txt(`<@${state.uid}>\n받은 응모권 ${p.tickets}장 · 사용 ${p.used}장 · 남음 ${heldOf(p)}장\n연 횟수 ${p.opens.length}번 · 추가 횟수 ${p.bonus}번`));
+      c.addTextDisplayComponents(txt(`**${nameOf(state.uid)}**\n받은 응모권 ${p.tickets}장 · 사용 ${p.used}장 · 남음 ${heldOf(p)}장\n연 횟수 ${p.opens.length}번 · 추가 횟수 ${p.bonus}번`));
       c.addActionRowComponents(row(
         btn(`bag:set:useredit:${state.uid}`, '응모권 수정', Primary).setDisabled(data.drawn || data.drawing),
         btn(`bag:set:userdel:${state.uid}`, '참여 기록 삭제', Danger).setDisabled(data.drawn || data.drawing || !data.people[state.uid]),
@@ -1019,10 +1035,10 @@ const CONFIRMS = {
   },
   reset: () => '**참여 기록을 초기화할까요?**\n모은 응모권과 당첨 결과가 전부 사라져요. 상품과 설정은 그대로예요.',
   textreset: () => '**모든 문구를 기본으로 되돌릴까요?**',
-  reroll: (uid) => `**<@${uid}>님을 빼고 다시 뽑을까요?**\n새 당첨자가 바로 발표돼요. 되돌릴 수 없어요.`,
-  cancel: (uid) => `**<@${uid}>님의 당첨을 취소할까요?**\n${isNow() && !data.drawn ? '상품은 다시 나올 수 있게 돌아가요.' : '당첨자 목록에서 빠져요.'}`,
+  reroll: (uid) => `**${nameOf(uid)}님을 빼고 다시 뽑을까요?**\n새 당첨자가 바로 발표돼요. 되돌릴 수 없어요.`,
+  cancel: (uid) => `**${nameOf(uid)}님의 당첨을 취소할까요?**\n${isNow() && !data.drawn ? '상품은 다시 나올 수 있게 돌아가요.' : '당첨자 목록에서 빠져요.'}`,
   mode: () => '**마감 때 추첨하는 방식으로 바꿀까요?**\n이미 사용한 응모권도 추첨에 들어가요.',
-  userdel: (uid) => `**<@${uid}>님의 참여 기록을 삭제할까요?**\n응모권이 사라지고 처음부터 다시 열 수 있어요.`,
+  userdel: (uid) => `**${nameOf(uid)}님의 참여 기록을 삭제할까요?**\n응모권이 사라지고 처음부터 다시 열 수 있어요.`,
 };
 
 function settingsView(page = 'home', state = {}) {
