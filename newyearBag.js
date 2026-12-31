@@ -237,14 +237,49 @@ function kstInput(iso) {
   const d = new Date(new Date(iso).getTime() + 9 * 3600e3);
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 }
-function parseKST(input) {
-  const m = String(input).trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{2})$/);
-  if (!m) return null;
-  const iso = `${m[1]}-${pad(m[2])}-${pad(m[3])}T${pad(m[4])}:${m[5]}:00`;
-  const d = new Date(`${iso}+09:00`);
-  // 2월 31일처럼 없는 날짜는 거절해요
-  if (isNaN(d) || kstInput(d.toISOString()) !== iso.slice(0, 16).replace('T', ' ')) return null;
-  return d;
+// 1월 3일 (일) 오후 9:00
+function kstText(iso) {
+  const d = new Date(new Date(iso).getTime() + 9 * 3600e3);
+  const h = d.getUTCHours();
+  return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 (${'일월화수목금토'[d.getUTCDay()]}) ${h < 12 ? '오전' : '오후'} ${h % 12 || 12}:${pad(d.getUTCMinutes())}`;
+}
+// 편하게 적어도 읽어요: 2027-01-03 21:00 / 1월 3일 21시 / 1/3 오후 9시 30분 / 내일 21:00 / 오후 9시
+// 반환: { date } 또는 { error }
+function parseWhen(input) {
+  let t = String(input).trim().replace(/\s+/g, ' ');
+  const BAD = { error: '시간을 못 읽었어요. 예: 1월 3일 21:00 또는 내일 오후 9시' };
+  const now = new Date(Date.now() + 9 * 3600e3); // 한국시간
+  let y = null; let mo = null; let d = null; let day = 0; let m;
+  if ((m = t.match(/^(?:(\d{4}|\d{2})\s*[-./년]\s*)?(\d{1,2})\s*[-./월]\s*(\d{1,2})\s*(?:일|\.)?(?=\s|$|오전|오후|\()/))) {
+    y = m[1] ? Number(m[1].length === 2 ? `20${m[1]}` : m[1]) : null; mo = Number(m[2]); d = Number(m[3]);
+    t = t.slice(m[0].length).trim();
+  } else if ((m = t.match(/^(오늘|내일|모레)/))) { day = { 오늘: 0, 내일: 1, 모레: 2 }[m[1]]; t = t.slice(m[0].length).trim(); } else day = null; // 날짜 없이 시간만
+  t = t.replace(/^\([일월화수목금토]\)\s*/, '').replace(/^[일월화수목금토]요일\s*/, '');
+  if (!t) return { error: '날짜만 있어요. 몇 시인지도 넣어주세요. 예: 1월 3일 21:00' };
+  m = t.match(/^(오전|오후|낮|밤|저녁|새벽|아침)?\s*(\d{1,2})\s*(?::\s*(\d{2})|시(?:\s*(?:(\d{1,2})\s*분|(반)))?)\s*(?:까지|에)?$/);
+  if (!m && (m = t.match(/^(정오|자정)$/))) m = [t, null, t === '정오' ? '12' : '24'];
+  if (!m) return BAD;
+  let h = Number(m[2]); const mi = m[5] ? 30 : Number(m[3] || m[4] || 0);
+  if (h > 24 || mi > 59) return BAD;
+  if (m[1] === '밤') h = h === 12 ? 24 : h < 6 ? h + 24 : h < 12 ? h + 12 : h; // 밤 12시 = 그날 자정, 밤 2시 = 다음 날 새벽
+  else if (m[1]) {
+    if (h > 12 && !['오후', '저녁', '낮'].includes(m[1])) return BAD;
+    if (['오후', '저녁'].includes(m[1]) || (m[1] === '낮' && h < 6)) { if (h < 12) h += 12; } else if (h === 12 && m[1] !== '낮') h = 0;
+  }
+  const at = (yy, mm, dd) => Date.UTC(yy, mm - 1, dd, h, mi) - 9 * 3600e3;
+  let ms;
+  if (mo !== null) {
+    const real = (yy) => { const q = new Date(Date.UTC(yy, mo - 1, d)); return q.getUTCMonth() === mo - 1 && q.getUTCDate() === d; };
+    const yy = y || now.getUTCFullYear();
+    if (!real(yy)) return { error: '없는 날짜예요. 다시 확인해주세요.' };
+    ms = at(yy, mo, d);
+    // 연도를 안 적었는데 한참 지난 날짜면 내년으로 봐요 (12월에 "1월 3일")
+    if (!y && Date.now() - ms > 90 * 86400e3 && real(yy + 1)) ms = at(yy + 1, mo, d);
+  } else {
+    ms = at(now.getUTCFullYear(), now.getUTCMonth() + 1, now.getUTCDate() + (day || 0));
+    if (day === null && ms <= Date.now()) ms += 86400e3; // 시간만 적었는데 지났으면 내일
+  }
+  return { date: new Date(ms) };
 }
 const drawMs = () => new Date(data.drawAt).getTime();
 const isNow = () => data.mode === 'now';
@@ -931,7 +966,7 @@ const VIEWS = {
       `**상태** ${status}`,
       `**당첨 방식** ${isNow() ? '응모권을 쓰면 바로 당첨' : '마감 때 추첨'}`,
       `**상품** ${data.gifts.length ? data.gifts.slice(0, 5).map((g) => `${g.name} ${isNow() ? `${g.count}개 중 ${stockOf(g)}개 남음` : `${g.count}명`}`).join(', ') + (data.gifts.length > 5 ? ` 외 ${data.gifts.length - 5}개` : '') : '아직 없음'}`,
-      `**${isNow() ? '마감 시간' : '추첨 시간'}** ${data.drawAt ? kstInput(data.drawAt) : isNow() ? '없음' : '아직 안 정함'}`,
+      `**${isNow() ? '마감 시간' : '추첨 시간'}** ${data.drawAt ? kstText(data.drawAt) : isNow() ? '없음' : '아직 안 정함'}`,
       `**패널 채널** ${ch(data.panel.channelId, '아직 안 올림')}`,
       `**참여** ${t.people}명 · 나온 응모권 ${t.tickets}장 · 사용된 응모권 ${t.used}장`,
     ].join('\n')));
@@ -1155,7 +1190,7 @@ async function handleSettingsButton(i, client) {
       if (!gift || locked) return show('gifts', { note: '지금은 삭제할 수 없는 상품이에요.' });
       data.gifts = data.gifts.filter((x) => x !== gift);
       return done('gifts', `${gift.name} 상품을 삭제했어요.`);
-    case 'time': return i.showModal(modal('bag:modal:time', isNow() ? '마감 시간' : '추첨 시간', input('time', `한국시간 (예: 2027-01-03 21:00)${isNow() ? ', 비우면 없음' : ''}`, data.drawAt ? kstInput(data.drawAt) : '', false, 16, !isNow())));
+    case 'time': return i.showModal(modal('bag:modal:time', isNow() ? '마감 시간' : '추첨 시간', input('time', `예: 1월 3일 21:00, 내일 오후 9시${isNow() ? ' (비우면 없음)' : ''}`, data.drawAt ? kstInput(data.drawAt) : '', false, 40, !isNow())));
     case 'limits': return i.showModal(modal('bag:modal:limits', '등급별 열기 횟수 (0~20)', ...GROUPS.map((g) => input(g.key, g.label, data.limits[g.key], false, 2))));
     case 'give': return i.showModal(modal('bag:modal:give', '한 번 열 때 나오는 응모권 (1~5장)', ...GROUPS.map((g) => input(g.key, `${g.label} (예: 3 또는 2~3)`, giveText(g.key), false, 5))));
     case 'chance': return i.showModal(modal('bag:modal:chance', '응모권 확률 (합계 100)', ...data.chance.map((p, k) => input(`c${k}`, `${k + 1}장이 나올 확률 (%)`, p, false, 3))));
@@ -1304,14 +1339,25 @@ async function handleModal(i, client) {
     return done('gifts', `${g.name} 상품을 수정했어요.`, { giftId: target.id });
   }
   if (act === 'time') {
-    if (locked) return fail('draw', '이벤트가 끝났어요. 새로 하려면 먼저 참여 기록을 초기화해주세요.');
-    if (isNow() && !val('time')) { data.drawAt = null; return done('draw', '마감 시간을 없앴어요. 상품이 다 나가면 끝나요.'); }
-    const d = parseKST(val('time'));
-    if (!d) return fail('draw', '시간 형식이 틀렸어요. 예: 2027-01-03 21:00');
-    if (d.getTime() <= Date.now()) return fail('draw', '이미 지난 시간이에요. 앞으로 올 시간으로 넣어주세요.');
-    data.drawAt = d.toISOString();
+    if (data.drawing || busy) return fail('draw', '지금 추첨하는 중이에요. 잠시 후 다시 해주세요.');
+    if (data.drawn && !isNow()) return fail('draw', '이미 추첨이 끝나서 시간을 바꿀 수 없어요. 새로 하려면 홈에서 참여 기록을 초기화해주세요.');
+    if (data.drawn && val('time') === kstInput(data.drawAt || 0)) return fail('draw', '이벤트가 이미 끝났어요. 앞으로 올 시간으로 바꾸면 다시 열려요.');
+    let when = null;
+    if (val('time') || !isNow()) {
+      const w = parseWhen(val('time'));
+      if (w.error) return fail('draw', `${w.error}\n> 입력한 내용: ${val('time').replace(/[<>`*_~|]/g, '')}`);
+      if (w.date.getTime() <= Date.now()) return fail('draw', `${kstText(w.date)}은 이미 지난 시간이에요. 앞으로 올 시간으로 넣어주세요.`);
+      when = w.date.toISOString();
+    }
+    const again = data.drawn;
+    if (again) { // 끝난 바로 당첨 이벤트를 다시 열어요 (참여 기록과 당첨자는 그대로)
+      Object.assign(data, { drawn: false, announced: false, notified: false });
+      for (const w of data.winners) delete w.late;
+    }
+    data.drawAt = when;
     data.reminded = false;
-    return done('draw', `${isNow() ? '마감' : '추첨'} 시간을 ${kstInput(data.drawAt)}로 정했어요.`);
+    const text = when ? `${isNow() ? '마감' : '추첨'} 시간을 정했어요. **${kstText(when)}**` : '마감 시간을 없앴어요. 상품이 다 나가면 끝나요.';
+    return done('draw', `${text}${again ? ` 이벤트를 다시 열었어요.${soldOut() ? ' 남은 상품이 없으니 상품 개수도 늘려주세요.' : ''}` : ''}`);
   }
   if (act === 'limits') {
     const next = Object.fromEntries(GROUPS.map((g) => [g.key, num(g.key, 20)]));
