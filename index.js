@@ -44,6 +44,7 @@ const ownerTools = require('./ownerTools');
 const applyPanel = require('./applyPanel'); // /진행자패널 (진행자 모집 패널)
 const seller = require('./seller'); // 진행자 신청 센터 (예전 셀러 봇)
 const transcript = require('./transcript'); // /기록채널 (티켓 대화 기록 이미지)
+const chatPhotos = require('./chatPhotos'); // 구매로그 대화 사진·영상 영구 저장
 const christmasSock = require('./christmasSock'); // /양말설정 (크리스마스 양말 걸기)
 const newyearBag = require('./newyearBag'); // /새해설정 (새해 복주머니 열기)
 const { renderProfileCard, renderStatsCard, renderRankCard, renderHistoryCard, renderSellerCard, ymd } = require('./infoCards');
@@ -330,6 +331,8 @@ async function completePurchase({ guild, channel, buyer, kind, item, count, pric
                 const num = tk ? tk.number : parseInt((chName.match(/\d+/) || [])[0], 10) || null;
                 const saved = store.attachChat(rec.id, { channelName: chName, ticketNumber: num, messages });
                 console.log(`[구매기록] ${store.purchaseCode(rec.id)} 대화 ${messages.length}줄 저장 (${chName}) ${saved ? '' : '실패'}`);
+                // 티켓이 지워져도 사진·영상이 남게 파일로 저장 (지급완료는 기다리지 않아요)
+                if (saved) chatPhotos.savePurchase(rec.id).catch((e) => console.error('[사진] 저장 오류:', e.message));
             } else {
                 console.log(`[구매기록] ${store.purchaseCode(rec.id)} 티켓 채널이 아니라 대화를 저장하지 않았어요 (${chName})`);
             }
@@ -557,6 +560,7 @@ client.once('ready', async () => {
     applyPanel.init(client, { isAdmin: (member) => !!member && isAdmin(member) }); // /진행자패널
     seller.init(client, { isAdmin: (member) => !!member && isAdmin(member) }); // 진행자 신청 센터 · 라이센스 · 토비
     transcript.init(client, { isAdmin: (member) => !!member && isAdmin(member) }); // /기록채널
+    chatPhotos.init(client); // 구매로그 대화 사진·영상 영구 저장
     christmasSock.init(client, { isAdmin: (member) => !!member && isAdmin(member) }); // /양말설정
     newyearBag.init(client, { isAdmin: (member) => !!member && isAdmin(member) }); // /새해설정
 

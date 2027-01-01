@@ -455,7 +455,13 @@ async function collectChat(channel) {
             name: (m.member && m.member.displayName) || m.author.globalName || m.author.username,
             bot: !!m.author.bot,
             text,
-            files: [...m.attachments.values()].map((a) => ({ name: a.name, url: a.url })),
+            files: [...m.attachments.values()].map((a) => ({
+                name: a.name,
+                url: a.url,
+                image: String(a.contentType || '').startsWith('image/'),
+                video: String(a.contentType || '').startsWith('video/'),
+                px: a.width && a.height ? a.width * a.height : 0,
+            })),
         };
     });
     return messages.filter((m) => m.text || m.files.length);

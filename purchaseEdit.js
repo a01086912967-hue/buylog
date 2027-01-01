@@ -9,6 +9,7 @@
 
 const { ActionRowBuilder, ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
 const store = require('./store');
+const chatPhotos = require('./chatPhotos');
 
 const FLAG_V2 = 1 << 15;
 const FLAG_EPHEMERAL = 1 << 6;
@@ -244,6 +245,7 @@ async function handleInteraction(interaction) {
     if (action === 'pe_delok') {
         await interaction.deferUpdate();
         const removed = store.deletePurchase(p.id);
+        if (removed) chatPhotos.remove(removed.id); // 저장해 둔 대화 사진·영상도 같이 삭제
         const msgDeleted = removed ? await deps.deleteMsg(interaction.guild, removed).catch(() => false) : false;
         await interaction.editReply(textPayload(
             `### 구매로그를 삭제했어요\n<@${removed.buyerId}> · ${summaryOf(removed)} · ${priceOf(removed)}\n-# 구매 ID ${store.purchaseCode(removed.id)} · ${msgDeleted ? '구매로그 카드도 지웠어요.' : '구매로그 카드를 찾지 못했어요. 남아 있다면 직접 지워주세요.'}`,

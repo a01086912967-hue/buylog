@@ -499,12 +499,21 @@ function attachChat(id, chat) {
             name: String(m.name || '').slice(0, 60),
             bot: !!m.bot,
             text: String(m.text || '').slice(0, 600),
-            files: (Array.isArray(m.files) ? m.files : []).slice(0, 5).map((f) => ({ name: String(f.name || '').slice(0, 80), url: String(f.url || '').slice(0, 400) })),
+            // image/video/px: 사진·영상인지, 가로×세로 크기 (chatPhotos.js가 영구 저장할 때 써요)
+            files: (Array.isArray(m.files) ? m.files : []).slice(0, 10).map((f) => ({
+                name: String(f.name || '').slice(0, 80),
+                url: String(f.url || '').slice(0, 1000),
+                ...(f.image ? { image: true } : {}),
+                ...(f.video ? { video: true } : {}),
+                ...(f.px ? { px: Number(f.px) || 0 } : {}),
+            })),
         })),
     };
     save();
     return true;
 }
+
+const allPurchases = () => db.purchases;
 
 function getPurchases(guildId, { limit = 100, buyerId = null } = {}) {
     const out = [];
@@ -739,6 +748,7 @@ module.exports = {
     setPurchaseExtra,
     getPurchase,
     attachChat,
+    allPurchases,
     setUser,
     recordJoin,
     ranking,

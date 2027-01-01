@@ -28,6 +28,7 @@ const inquiry = require('./inquiry');
 const mailer = require('./mailer');
 const { REVIEW_CHANNEL_ID } = require('./reviewReminder');
 const notify = require('./notify');
+const chatPhotos = require('./chatPhotos');
 const robloxGroup = require('./robloxGroup');
 const groupHits = new Map(); // ip -> [ts] (그룹 확인 너무 자주 못 하게)
 const { TIER_ROLES } = require('./roles');
@@ -92,6 +93,34 @@ function send(res, code, body, headers = {}) {
         ...headers,
     });
     res.end(data);
+}
+
+// 저장된 사진·영상 보내기 (아이폰·아이패드는 영상을 나눠서 요청해서 Range가 꼭 필요해요)
+async function sendFile(req, res, file) {
+    const { size } = await fs.promises.stat(file.path);
+    let start = 0, end = size - 1, code = 200;
+    const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || ''));
+    if (range && (range[1] || range[2])) {
+        if (range[1]) {
+            start = parseInt(range[1], 10);
+            if (range[2]) end = Math.min(end, parseInt(range[2], 10));
+        } else start = Math.max(0, size - parseInt(range[2], 10));
+        if (start > end) return send(res, 416, '', { 'Content-Range': `bytes */${size}` });
+        code = 206;
+    }
+    res.writeHead(code, {
+        'Content-Type': file.mime,
+        'Content-Length': end - start + 1,
+        'Accept-Ranges': 'bytes',
+        'Cache-Control': 'private, max-age=86400',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+        ...(code === 206 ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}),
+    });
+    const rs = fs.createReadStream(file.path, { start, end });
+    rs.on('error', () => res.destroy());
+    res.on('close', () => rs.destroy());
+    rs.pipe(res);
 }
 
 function readJson(req, limit = 300 * 1024) {
@@ -814,6 +843,17 @@ async function handleGuildApi(req, res, guild, account, sub) {
                 buyer: names[p.buyerId] || null,
                 chat: p.chat || null,
             });
+        }
+    }
+
+    // ----- 대화 기록 안의 사진·영상 (영구 저장된 파일) -----
+    {
+        const pm = sub.match(/^purchases\/(\d{1,16})\/photo\/([a-f0-9]{16}\.[a-z0-9]{3,4})$/);
+        if (req.method === 'GET' && pm) {
+            const p = store.getPurchase(Number(pm[1]));
+            const file = p && (p.guildId === guild.id || !p.guildId) ? chatPhotos.find(p.id, pm[2]) : null;
+            if (!file) return send(res, 404, { error: '파일이 없어요.' });
+            return sendFile(req, res, file);
         }
     }
 
